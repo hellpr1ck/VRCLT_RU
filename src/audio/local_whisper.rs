@@ -153,7 +153,7 @@ impl LocalWhisper {
         Ok(())
     }
 
-    /// Check only installation markers and file sizes; this is cheap enough for the UI.
+    /// Verify the runtime marker, executable and complete model before showing Installed.
     pub fn is_installed() -> Result<bool> {
         let root = data_root()?;
         if !root.join("runtime.complete").is_file() {
@@ -164,9 +164,17 @@ impl LocalWhisper {
             return Ok(false);
         }
         let model = root.join(MODEL_NAME);
-        Ok(fs::metadata(model)
+        if !fs::metadata(&model)
             .map(|metadata| metadata.len() >= 70 * 1024 * 1024)
-            .unwrap_or(false))
+            .unwrap_or(false)
+        {
+            return Ok(false);
+        }
+        let path = model.clone();
+        let digest = std::thread::spawn(move || file_sha256(&path))
+            .join()
+            .map_err(|_| anyhow::anyhow!("Проверка модели Whisper завершилась аварийно"))??;
+        Ok(digest.eq_ignore_ascii_case(MODEL_SHA256))
     }
 
     /// Remove only files owned by VRCLT's Whisper component.
