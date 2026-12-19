@@ -507,8 +507,6 @@ impl LocalWhisper {
             .text("language", "auto")
             // Compare multiple complete word sequences for acoustically similar words.
             .text("beam_size", "5")
-            // Keep linguistic context between segments in longer phrases.
-            .text("no_context", "false")
             .text("response_format", "verbose_json")
             .text("no_timestamps", "true");
 
