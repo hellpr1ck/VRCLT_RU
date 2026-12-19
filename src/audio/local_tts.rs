@@ -98,6 +98,9 @@ pub fn kokoro_languages() -> Vec<(&'static str, &'static str)> {
 }
 
 pub fn kokoro_voice_installed(voice: &str) -> bool {
+    if !KOKORO_VOICES.iter().any(|item| item.id == voice) {
+        return false;
+    }
     let Ok(root) = tts_root() else { return false };
     let voice_path = root.join("kokoro").join(format!("{voice}.bin"));
     let model_path = root.join("kokoro").join(KOKORO_MODEL_FILE);
@@ -152,7 +155,7 @@ pub async fn install_kokoro_voice(
             &voice_path,
             KOKORO_VOICE_MAX,
             None,
-            None,
+            Some(522_240),
             progress.as_ref(),
             &format!("Загрузка голоса Kokoro: {}", info.voice_name),
         ).await?;
@@ -225,7 +228,10 @@ fn parse_piper_catalog(bytes: &[u8]) -> Result<Vec<PiperVoiceInfo>> {
     for (id, value) in entries {
         let language = &value["language"];
         let language_code = language["code"].as_str().unwrap_or("").trim().to_owned();
-        if language_code.is_empty() || language_code.to_ascii_lowercase().starts_with("ru") {
+        if language_code.is_empty()
+            || language_code.to_ascii_lowercase().starts_with("ru")
+            || !valid_voice_id(id)
+        {
             continue;
         }
         let Some(files) = value["files"].as_object() else { continue };
@@ -234,7 +240,11 @@ fn parse_piper_catalog(bytes: &[u8]) -> Result<Vec<PiperVoiceInfo>> {
         let Some(config_meta) = files.get(&config_file) else { continue };
         let model_size = model_meta["size_bytes"].as_u64().unwrap_or(0);
         let config_size = config_meta["size_bytes"].as_u64().unwrap_or(0);
-        if model_size == 0 || config_size == 0 || model_size > 600 * 1024 * 1024 {
+        if model_size == 0
+            || config_size == 0
+            || model_size > 600 * 1024 * 1024
+            || config_size > 1024 * 1024
+        {
             continue;
         }
         let mut speakers = Vec::new();
@@ -302,6 +312,11 @@ pub async fn install_piper_voice(
     voice: &PiperVoiceInfo,
     progress: Option<Sender<InstallProgress>>,
 ) -> Result<()> {
+    ensure!(valid_voice_id(&voice.id), "Некорректный идентификатор голоса Piper");
+    ensure!(
+        !voice.language_code.to_ascii_lowercase().starts_with("ru"),
+        "Русская озвучка Piper не устанавливается"
+    );
     let base = tts_root()?;
     fs::create_dir_all(&base)?;
     report_progress(progress.as_ref(), "Подготовка Piper", 0, None);
