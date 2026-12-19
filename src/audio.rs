@@ -549,7 +549,10 @@ pub(crate) fn frame_processor<'a>(
                 encoded.extend_from_slice(&sample.to_le_bytes());
             }
 
-            if detected && !echo_blocked {
+            if echo_blocked {
+                startup_buffering = false;
+                startup_preroll.clear();
+            } else if detected {
                 startup_buffering = true;
                 startup_last_voice = now;
                 if !startup_preroll.is_empty() {
