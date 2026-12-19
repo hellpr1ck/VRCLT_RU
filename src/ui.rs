@@ -1971,6 +1971,8 @@ impl Studio {
                     || provider_status.starts_with("Switched")
                     || provider_status.starts_with("Проверка Whisper")
                     || provider_status.starts_with("Checking Whisper")
+                    || provider_status.starts_with("Загрузка локального голоса")
+                    || provider_status.starts_with("Loading local voice")
                 {
                     MINT
                 } else {
