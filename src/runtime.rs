@@ -610,6 +610,9 @@ impl Route {
             speak,
             passthrough,
         } = route;
+        let target_base = cfg.s(Config::target_path(inbound)).trim().to_ascii_lowercase();
+        let target_base = target_base.split(['-', '_']).next().unwrap_or("");
+        let speak = speak && target_base != "ru";
         let rate = 16000;
         let mut lane = Lane::new(
             inbound,
