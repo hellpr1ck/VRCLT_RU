@@ -162,7 +162,7 @@ Hotkeys remain active while SteamVR is running. They can be changed in the confi
 
 ## Data locations
 
-- Settings and API keys: **%LOCALAPPDATA%\\vrclt\\config.yaml**.
+- Settings and API keys: **%LOCALAPPDATA%\vrclt\config.yaml**.
 - Local models and runtimes: **data/models/** next to **vrclt.exe**.
 - Automatic updates are enabled by default. Updates are downloaded automatically and installed after VRCLT exits.
 
