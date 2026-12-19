@@ -537,7 +537,7 @@ async fn translate(
     text: &str,
     source: &str,
     target: &str,
-    local_argos: Option<Arc<Mutex<ArgosWorker>>>,
+    local_argos: ArgosSession,
 ) -> Result<String> {
     let configured = cfg.s("/translation/provider");
     let override_provider = lane.provider_override.lock().clone();
