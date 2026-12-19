@@ -54,7 +54,7 @@ impl Transcription {
         self.language == "ru"
             && self.confidence
                 .map(|probability| probability >= MIN_LANGUAGE_CONFIDENCE)
-                .unwrap_or(true)
+                .unwrap_or(false)
     }
 }
 
@@ -241,10 +241,14 @@ fn parse_transcription(value: &Value) -> Result<Transcription> {
         })
         .unwrap_or_else(|| "auto".into());
 
-    let confidence = value["detected_language_probability"]
-        .as_f64()
-        .filter(|probability| probability.is_finite())
-        .or_else(|| best.as_ref().map(|(_, score)| *score));
+    let confidence = best
+        .as_ref()
+        .map(|(_, score)| *score)
+        .or_else(|| {
+            value["detected_language_probability"]
+                .as_f64()
+                .filter(|probability| probability.is_finite())
+        });
 
     Ok(Transcription {
         text,
@@ -435,6 +439,15 @@ mod tests {
         assert_eq!(result.text, "Привет! Ты уже идёшь?");
         assert_eq!(result.language, "ru");
         assert!(result.is_confident_russian());
+    }
+
+    #[test]
+    fn rejects_missing_language_confidence() {
+        let uncertain = parse_transcription(&serde_json::json!({
+            "text": "Добрый день.",
+            "language": "Russian"
+        })).unwrap();
+        assert!(!uncertain.is_confident_russian());
     }
 
     #[test]
