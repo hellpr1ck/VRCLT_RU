@@ -214,24 +214,9 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
         }
     };
 
-    let local_argos = if cfg.s("/translation/provider") == "argos" {
-        lane.phase(Phase::Connecting);
-        match tokio::task::spawn_blocking(shared_argos_worker).await {
-            Ok(Ok(worker)) => Some(worker),
-            Ok(Err(error)) => {
-                *lane.issue.lock() = format!("Argos: {error:#}");
-                lane.phase(Phase::Stopped);
-                return;
-            }
-            Err(error) => {
-                *lane.issue.lock() = format!("Argos: {error}");
-                lane.phase(Phase::Stopped);
-                return;
-            }
-        }
-    } else {
-        None
-    };
+    // Load Argos lazily during translation. Missing local models must not
+    // prevent cloud providers from being tried first.
+    let local_argos = None;
 
     let client = match Client::builder()
         .connect_timeout(Duration::from_secs(8))
@@ -426,6 +411,7 @@ async fn process_utterance(
     let translated = translate(
         client,
         cfg,
+        lane,
         &original,
         &source_language,
         target_language,
@@ -466,45 +452,132 @@ async fn process_utterance(
     Ok(())
 }
 
+fn provider_name(provider: &str) -> &'static str {
+    match provider {
+        "google" => "Google Translate",
+        "mymemory" => "MyMemory",
+        "libretranslate" => "LibreTranslate",
+        "argos" => "Argos (локально)",
+        _ => "Неизвестный переводчик",
+    }
+}
+
+fn update_provider_status(lane: &Lane, message: String) {
+    *lane.provider_status.lock() = message;
+    lane.repaint();
+}
+
 async fn translate(
     client: &Client,
     cfg: &Config,
+    lane: &Lane,
     text: &str,
     source: &str,
     target: &str,
     local_argos: Option<Arc<Mutex<ArgosWorker>>>,
 ) -> Result<String> {
-    let selected = cfg.s("/translation/provider");
-    let providers: &[&str] = match selected {
-        "google" => &["google", "mymemory", "libretranslate"],
-        "mymemory" => &["mymemory", "google", "libretranslate"],
-        "libretranslate" => &["libretranslate", "google", "mymemory"],
-        "argos" => &["argos"],
+    let configured = cfg.s("/translation/provider");
+    let override_provider = lane.provider_override.lock().clone();
+    let selected = override_provider.as_deref().unwrap_or(configured);
+    let providers: Vec<&str> = match selected {
+        "google" => vec!["google", "mymemory", "libretranslate", "argos"],
+        "mymemory" => vec!["mymemory", "google", "libretranslate", "argos"],
+        "libretranslate" => vec!["libretranslate", "google", "mymemory", "argos"],
+        // If Argos was selected manually, try it first but still fall back online
+        // when the selected local language pair is missing.
+        "argos" => vec!["argos", "google", "mymemory", "libretranslate"],
         _ => bail!("Неизвестный переводчик: {selected}"),
     };
+    let english = cfg.s("/ui/lang") == "en";
     let mut failures = Vec::new();
-    for provider in providers {
+
+    for (index, provider) in providers.iter().enumerate() {
         let result = match *provider {
             "google" => translate_google(client, text, source, target).await,
             "mymemory" => translate_mymemory(client, text, source, target).await,
             "libretranslate" => translate_libretranslate(client, text, source, target).await,
-            "argos" => translate_local_argos_fallback(local_argos.clone(), text, source, target).await,
+            "argos" => translate_local_argos_fallback(
+                local_argos.clone(),
+                text,
+                source,
+                target,
+            ).await,
             _ => unreachable!(),
         };
+
+        let result = match result {
+            Ok(translated)
+                if !translated.trim().is_empty()
+                    && normalized_text(&translated) != normalized_text(text) =>
+            {
+                Ok(translated)
+            }
+            Ok(_) => Err(anyhow!("сервис вернул пустой перевод или повторил оригинал")),
+            Err(error) => Err(error),
+        };
+
         match result {
-            Ok(translated) if !translated.trim().is_empty() => return Ok(translated),
-            Ok(_) => failures.push(format!("{provider}: пустой результат")),
-            Err(error) => failures.push(format!("{provider}: {error:#}")),
+            Ok(translated) => {
+                if *provider != configured {
+                    *lane.provider_override.lock() = Some((*provider).to_owned());
+                    update_provider_status(
+                        lane,
+                        if english {
+                            format!("Switched to fallback: {}", provider_name(provider))
+                        } else {
+                            format!("Переключено на резервный сервис: {}", provider_name(provider))
+                        },
+                    );
+                } else {
+                    *lane.provider_override.lock() = None;
+                    update_provider_status(lane, String::new());
+                }
+                return Ok(translated);
+            }
+            Err(error) => {
+                let detail: String = format!("{error:#}").chars().take(120).collect();
+                failures.push(format!("{provider}: {detail}"));
+                let next = providers
+                    .get(index + 1)
+                    .map(|next| provider_name(next))
+                    .unwrap_or("следующий резерв");
+                update_provider_status(
+                    lane,
+                    if english {
+                        format!("{} failed: {}. Trying {}…", provider_name(provider), detail, next)
+                    } else {
+                        format!("{}: {}. Пробуем {}…", provider_name(provider), detail, next)
+                    },
+                );
+            }
         }
     }
-    if selected != "argos" {
-        match translate_local_argos_fallback(local_argos, text, source, target).await {
-            Ok(translated) if !translated.trim().is_empty() => return Ok(translated),
-            Ok(_) => failures.push("argos: пустой результат".into()),
-            Err(error) => failures.push(format!("argos: {error:#}")),
-        }
-    }
-    bail!("Все переводчики завершились ошибкой: {}", failures.join(" | "))
+
+    let local_source = if source.trim().eq_ignore_ascii_case("auto") {
+        "en"
+    } else {
+        source
+    };
+    let argos_detail = failures
+        .iter()
+        .find(|failure| failure.starts_with("argos:"))
+        .cloned()
+        .unwrap_or_else(|| "Argos не запустился".into());
+    let local_hint = if english {
+        format!("Argos needs an installed language model pair {local_source} → {target}.")
+    } else {
+        format!("Для локального Argos нужна установленная языковая пара {local_source} → {target}.")
+    };
+    let summary = failures.join(" | ");
+    update_provider_status(
+        lane,
+        if english {
+            format!("All translation services failed. The {local_source} → {target} Argos pair may be missing.")
+        } else {
+            format!("Все переводчики отказали. Возможно, не установлена пара Argos {local_source} → {target}.")
+        },
+    );
+    bail!("Все переводчики завершились ошибкой: {summary}. {argos_detail}. {local_hint}")
 }
 
 async fn translate_local_argos_fallback(
