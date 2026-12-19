@@ -1099,16 +1099,18 @@ impl Studio {
                 let ratio = (progress.downloaded as f64 / total as f64).clamp(0.0, 1.0) as f32;
                 let downloaded = progress.downloaded as f64 / 1_048_576.0;
                 let total_mb = total as f64 / 1_048_576.0;
+                let unit = if lang == Lang::Ru { "МБ" } else { "MB" };
                 ui.add(
                     ProgressBar::new(ratio)
                         .show_percentage()
-                        .text(format!("{downloaded:.1} / {total_mb:.1} МБ")),
+                        .text(format!("{downloaded:.1} / {total_mb:.1} {unit}")),
                 );
                 ui.horizontal_wrapped(|ui| {
                     if self.install_speed_bytes_per_sec > 0.0 {
                         let speed = self.install_speed_bytes_per_sec / 1_048_576.0;
+                        let unit = if lang == Lang::Ru { "МБ/с" } else { "MB/s" };
                         ui.label(RichText::new(format!(
-                            "{}: {speed:.1} МБ/с",
+                            "{}: {speed:.1} {unit}",
                             lang.t("Скорость", "Speed", "", "")
                         )).color(MUTE));
                         let remaining = (total.saturating_sub(progress.downloaded)) as f64
