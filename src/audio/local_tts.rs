@@ -42,6 +42,7 @@ pub struct PiperVoiceInfo {
     pub id: String,
     pub language_code: String,
     pub language_name: String,
+    pub country_name: String,
     pub voice_name: String,
     pub quality: String,
     pub model_file: String,
@@ -52,8 +53,23 @@ pub struct PiperVoiceInfo {
 }
 
 impl PiperVoiceInfo {
-    pub fn label(&self) -> String {
-        format!("{} · {}", self.voice_name, self.quality)
+    pub fn label(&self, lang: crate::labels::Lang) -> String {
+        let name = localized_voice_name(&self.voice_name, lang);
+        let quality = localized_voice_quality(&self.quality, lang);
+        format!("{name} · {quality}")
+    }
+
+    pub fn language_label(&self, lang: crate::labels::Lang) -> String {
+        if lang == crate::labels::Lang::En {
+            return self.language_name.clone();
+        }
+        let language = russian_language_name(&self.language_code, &self.language_name);
+        let country = russian_country_name(&self.country_name);
+        if country.is_empty() {
+            language
+        } else {
+            format!("{language} ({country})")
+        }
     }
 }
 
@@ -62,70 +78,372 @@ pub struct KokoroVoiceInfo {
     pub id: &'static str,
     pub language_code: &'static str,
     pub language_name: &'static str,
+    pub language_name_ru: &'static str,
     pub voice_name: &'static str,
+    pub voice_name_ru: &'static str,
+}
+
+pub fn localized_voice_name(name: &str, lang: crate::labels::Lang) -> String {
+    if lang == crate::labels::Lang::En {
+        name.to_owned()
+    } else {
+        russian_voice_name(name)
+    }
+}
+
+pub fn localized_speaker_name(name: &str, lang: crate::labels::Lang) -> String {
+    if lang == crate::labels::Lang::En {
+        return name.to_owned();
+    }
+    let lower = name.trim().to_ascii_lowercase();
+    if let Some(number) = lower.strip_prefix("speaker ")
+        .or_else(|| lower.strip_prefix("speaker_"))
+    {
+        return format!("Спикер {}", number.trim());
+    }
+    localized_voice_name(name, lang)
+}
+
+fn localized_voice_quality(quality: &str, lang: crate::labels::Lang) -> String {
+    if lang == crate::labels::Lang::En {
+        return quality.replace('_', " ");
+    }
+    match quality.to_ascii_lowercase().as_str() {
+        "x_low" => "очень низкое качество".to_owned(),
+        "low" => "низкое качество".to_owned(),
+        "medium" => "среднее качество".to_owned(),
+        "high" => "высокое качество".to_owned(),
+        _ => russian_voice_name(quality),
+    }
+}
+
+fn russian_language_name(code: &str, fallback: &str) -> String {
+    let language = code.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase();
+    match language.as_str() {
+        "af" => "Африкаанс",
+        "ar" => "Арабский",
+        "bg" => "Болгарский",
+        "bn" => "Бенгальский",
+        "bs" => "Боснийский",
+        "ca" => "Каталанский",
+        "cs" => "Чешский",
+        "da" => "Датский",
+        "de" => "Немецкий",
+        "el" => "Греческий",
+        "en" => "Английский",
+        "es" => "Испанский",
+        "et" => "Эстонский",
+        "eu" => "Баскский",
+        "fa" => "Персидский",
+        "fi" => "Финский",
+        "fr" => "Французский",
+        "ga" => "Ирландский",
+        "gu" => "Гуджарати",
+        "he" => "Иврит",
+        "hi" => "Хинди",
+        "hr" => "Хорватский",
+        "hu" => "Венгерский",
+        "id" => "Индонезийский",
+        "is" => "Исландский",
+        "it" => "Итальянский",
+        "ja" => "Японский",
+        "ka" => "Грузинский",
+        "kk" => "Казахский",
+        "ko" => "Корейский",
+        "la" => "Латинский",
+        "lb" => "Люксембургский",
+        "lt" => "Литовский",
+        "lv" => "Латышский",
+        "mk" => "Македонский",
+        "ml" => "Малаялам",
+        "mr" => "Маратхи",
+        "ms" => "Малайский",
+        "ne" => "Непальский",
+        "nl" => "Нидерландский",
+        "no" => "Норвежский",
+        "pl" => "Польский",
+        "pt" => "Португальский",
+        "ro" => "Румынский",
+        "rw" => "Киньяруанда",
+        "sk" => "Словацкий",
+        "sl" => "Словенский",
+        "sr" => "Сербский",
+        "sv" => "Шведский",
+        "sw" => "Суахили",
+        "ta" => "Тамильский",
+        "te" => "Телугу",
+        "tr" => "Турецкий",
+        "uk" => "Украинский",
+        "ur" => "Урду",
+        "uz" => "Узбекский",
+        "vi" => "Вьетнамский",
+        "yo" => "Йоруба",
+        "zh" => "Китайский",
+        _ => {
+            let base = fallback.split('(').next().unwrap_or(fallback).trim();
+            return russian_voice_name(base);
+        }
+    }.to_owned()
+}
+
+fn russian_country_name(country: &str) -> String {
+    match country.trim() {
+        "" => String::new(),
+        "United States" => "США".to_owned(),
+        "United Kingdom" => "Великобритания".to_owned(),
+        "United Arab Emirates" => "ОАЭ".to_owned(),
+        "South Africa" => "ЮАР".to_owned(),
+        "New Zealand" => "Новая Зеландия".to_owned(),
+        "Czech Republic" | "Czechia" => "Чехия".to_owned(),
+        "The Netherlands" | "Netherlands" => "Нидерланды".to_owned(),
+        "Brazil" => "Бразилия".to_owned(),
+        "Portugal" => "Португалия".to_owned(),
+        "Spain" => "Испания".to_owned(),
+        "France" => "Франция".to_owned(),
+        "Germany" => "Германия".to_owned(),
+        "Italy" => "Италия".to_owned(),
+        "India" => "Индия".to_owned(),
+        "Japan" => "Япония".to_owned(),
+        "China" => "Китай".to_owned(),
+        "Taiwan" => "Тайвань".to_owned(),
+        "Hong Kong" => "Гонконг".to_owned(),
+        "Canada" => "Канада".to_owned(),
+        "Australia" => "Австралия".to_owned(),
+        "Ireland" => "Ирландия".to_owned(),
+        "Mexico" => "Мексика".to_owned(),
+        "Argentina" => "Аргентина".to_owned(),
+        "Chile" => "Чили".to_owned(),
+        "Colombia" => "Колумбия".to_owned(),
+        "Peru" => "Перу".to_owned(),
+        "Finland" => "Финляндия".to_owned(),
+        "Sweden" => "Швеция".to_owned(),
+        "Norway" => "Норвегия".to_owned(),
+        "Denmark" => "Дания".to_owned(),
+        "Iceland" => "Исландия".to_owned(),
+        "Poland" => "Польша".to_owned(),
+        "Ukraine" => "Украина".to_owned(),
+        "Belgium" => "Бельгия".to_owned(),
+        "Switzerland" => "Швейцария".to_owned(),
+        "Austria" => "Австрия".to_owned(),
+        "Turkey" | "Türkiye" => "Турция".to_owned(),
+        "Georgia" => "Грузия".to_owned(),
+        "Kazakhstan" => "Казахстан".to_owned(),
+        "Uzbekistan" => "Узбекистан".to_owned(),
+        "Nepal" => "Непал".to_owned(),
+        "Bangladesh" => "Бангладеш".to_owned(),
+        "Kenya" => "Кения".to_owned(),
+        "Tanzania" => "Танзания".to_owned(),
+        "Rwanda" => "Руанда".to_owned(),
+        "Nigeria" => "Нигерия".to_owned(),
+        "Ghana" => "Гана".to_owned(),
+        "Indonesia" => "Индонезия".to_owned(),
+        "Malaysia" => "Малайзия".to_owned(),
+        "Philippines" => "Филиппины".to_owned(),
+        "South Korea" => "Южная Корея".to_owned(),
+        "Greece" => "Греция".to_owned(),
+        "Romania" => "Румыния".to_owned(),
+        "Bulgaria" => "Болгария".to_owned(),
+        "Serbia" => "Сербия".to_owned(),
+        "Croatia" => "Хорватия".to_owned(),
+        "Slovakia" => "Словакия".to_owned(),
+        "Slovenia" => "Словения".to_owned(),
+        "Hungary" => "Венгрия".to_owned(),
+        "Lithuania" => "Литва".to_owned(),
+        "Latvia" => "Латвия".to_owned(),
+        "Estonia" => "Эстония".to_owned(),
+        "Luxembourg" => "Люксембург".to_owned(),
+        "Israel" => "Израиль".to_owned(),
+        other => russian_voice_name(other),
+    }
+}
+
+fn russian_voice_name(name: &str) -> String {
+    let lower = name.trim().to_ascii_lowercase();
+    let known = match lower.as_str() {
+        "amy" => Some("Эми"),
+        "alan" => Some("Алан"),
+        "lessac" => Some("Лессак"),
+        "ljspeech" => Some("Эл Джей Спич"),
+        "libritts" => Some("ЛибриТТС"),
+        "kristin" => Some("Кристин"),
+        "cori" => Some("Кори"),
+        "jenny" => Some("Дженни"),
+        "john" => Some("Джон"),
+        "karen" => Some("Карен"),
+        "david" => Some("Дэвид"),
+        "danny" => Some("Дэнни"),
+        "kusal" => Some("Кусал"),
+        "anna" => Some("Анна"),
+        "carlfm" => Some("Карл FM"),
+        "nathalie" => Some("Натали"),
+        "ryan" => Some("Райан"),
+        "norman" => Some("Норман"),
+        "hfc_female" => Some("Женский голос HFC"),
+        "hfc_male" => Some("Мужской голос HFC"),
+        "male" | "male voice" => Some("Мужской голос"),
+        "female" | "female voice" => Some("Женский голос"),
+        "default" | "default voice" => Some("По умолчанию"),
+        "en_us-lessac-medium" => Some("Лессак"),
+        "en_us-lessac-high" => Some("Лессак"),
+        "en_us-amy-medium" => Some("Эми"),
+        "en_gb-alan-medium" => Some("Алан"),
+        "en_gb-alan-low" => Some("Алан"),
+        "en_gb-alan-high" => Some("Алан"),
+        _ => None,
+    };
+    if let Some(value) = known {
+        return value.to_owned();
+    }
+    transliterate_latin_name(name)
+}
+
+fn transliterate_latin_name(name: &str) -> String {
+    let chars = name.trim().to_lowercase().chars().collect::<Vec<_>>();
+    let mut output = String::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let pair = if index + 1 < chars.len() {
+            format!("{}{}", chars[index], chars[index + 1])
+        } else {
+            String::new()
+        };
+        let replacement = match pair.as_str() {
+            "ch" => Some("ч"),
+            "sh" => Some("ш"),
+            "zh" => Some("ж"),
+            "kh" => Some("х"),
+            "ph" => Some("ф"),
+            "th" => Some("т"),
+            "qu" => Some("кв"),
+            "ck" => Some("к"),
+            "ee" => Some("и"),
+            "oo" => Some("у"),
+            "ou" => Some("ау"),
+            "ow" => Some("оу"),
+            "ai" | "ay" | "ey" => Some("эй"),
+            "ea" | "ie" => Some("и"),
+            _ => None,
+        };
+        if let Some(replacement) = replacement {
+            output.push_str(replacement);
+            index += 2;
+            continue;
+        }
+        let next = chars.get(index + 1).copied();
+        let current = chars[index];
+        match current {
+            'a' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => output.push('а'),
+            'b' => output.push('б'),
+            'c' => output.push(if matches!(next, Some('e' | 'i' | 'y')) { 'с' } else { 'к' }),
+            'd' => output.push('д'),
+            'e' | 'é' | 'è' | 'ê' | 'ë' => output.push('е'),
+            'f' => output.push('ф'),
+            'g' => {
+                if matches!(next, Some('e' | 'i' | 'y')) {
+                    output.push_str("дж");
+                } else {
+                    output.push('г');
+                }
+            }
+            'h' => output.push('х'),
+            'i' | 'í' | 'ì' | 'î' | 'ï' => output.push('и'),
+            'j' => output.push_str("дж"),
+            'k' => output.push('к'),
+            'l' | 'ł' => output.push('л'),
+            'm' => output.push('м'),
+            'n' => output.push('н'),
+            'ñ' => output.push_str("нь"),
+            'o' | 'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' => output.push('о'),
+            'p' => output.push('п'),
+            'q' => output.push('к'),
+            'r' => output.push('р'),
+            's' => output.push('с'),
+            'ß' => output.push_str("сс"),
+            't' => output.push('т'),
+            'u' | 'ú' | 'ù' | 'û' | 'ü' => output.push('у'),
+            'v' | 'w' => output.push('в'),
+            'x' => output.push_str("кс"),
+            'y' => output.push('й'),
+            'z' => output.push('з'),
+            '-' | '_' => output.push(' '),
+            ' ' | '\'' | '.' | '0'..='9' => output.push(current),
+            other => output.push(other),
+        }
+        index += 1;
+    }
+    let mut chars = output.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => name.to_owned(),
+    }
 }
 
 pub const KOKORO_VOICES: &[KokoroVoiceInfo] = &[
-    KokoroVoiceInfo { id: "af_alloy", language_code: "en-US", language_name: "English (US)", voice_name: "Alloy" },
-    KokoroVoiceInfo { id: "af_aoede", language_code: "en-US", language_name: "English (US)", voice_name: "Aoede" },
-    KokoroVoiceInfo { id: "af_bella", language_code: "en-US", language_name: "English (US)", voice_name: "Bella" },
-    KokoroVoiceInfo { id: "af_heart", language_code: "en-US", language_name: "English (US)", voice_name: "Heart" },
-    KokoroVoiceInfo { id: "af_jessica", language_code: "en-US", language_name: "English (US)", voice_name: "Jessica" },
-    KokoroVoiceInfo { id: "af_kore", language_code: "en-US", language_name: "English (US)", voice_name: "Kore" },
-    KokoroVoiceInfo { id: "af_nicole", language_code: "en-US", language_name: "English (US)", voice_name: "Nicole" },
-    KokoroVoiceInfo { id: "af_nova", language_code: "en-US", language_name: "English (US)", voice_name: "Nova" },
-    KokoroVoiceInfo { id: "af_river", language_code: "en-US", language_name: "English (US)", voice_name: "River" },
-    KokoroVoiceInfo { id: "af_sarah", language_code: "en-US", language_name: "English (US)", voice_name: "Sarah" },
-    KokoroVoiceInfo { id: "af_sky", language_code: "en-US", language_name: "English (US)", voice_name: "Sky" },
-    KokoroVoiceInfo { id: "am_adam", language_code: "en-US", language_name: "English (US)", voice_name: "Adam" },
-    KokoroVoiceInfo { id: "am_echo", language_code: "en-US", language_name: "English (US)", voice_name: "Echo" },
-    KokoroVoiceInfo { id: "am_eric", language_code: "en-US", language_name: "English (US)", voice_name: "Eric" },
-    KokoroVoiceInfo { id: "am_fenrir", language_code: "en-US", language_name: "English (US)", voice_name: "Fenrir" },
-    KokoroVoiceInfo { id: "am_liam", language_code: "en-US", language_name: "English (US)", voice_name: "Liam" },
-    KokoroVoiceInfo { id: "am_michael", language_code: "en-US", language_name: "English (US)", voice_name: "Michael" },
-    KokoroVoiceInfo { id: "am_onyx", language_code: "en-US", language_name: "English (US)", voice_name: "Onyx" },
-    KokoroVoiceInfo { id: "am_puck", language_code: "en-US", language_name: "English (US)", voice_name: "Puck" },
-    KokoroVoiceInfo { id: "am_santa", language_code: "en-US", language_name: "English (US)", voice_name: "Santa" },
-    KokoroVoiceInfo { id: "bf_alice", language_code: "en-GB", language_name: "English (UK)", voice_name: "Alice" },
-    KokoroVoiceInfo { id: "bf_emma", language_code: "en-GB", language_name: "English (UK)", voice_name: "Emma" },
-    KokoroVoiceInfo { id: "bf_isabella", language_code: "en-GB", language_name: "English (UK)", voice_name: "Isabella" },
-    KokoroVoiceInfo { id: "bf_lily", language_code: "en-GB", language_name: "English (UK)", voice_name: "Lily" },
-    KokoroVoiceInfo { id: "bm_daniel", language_code: "en-GB", language_name: "English (UK)", voice_name: "Daniel" },
-    KokoroVoiceInfo { id: "bm_fable", language_code: "en-GB", language_name: "English (UK)", voice_name: "Fable" },
-    KokoroVoiceInfo { id: "bm_george", language_code: "en-GB", language_name: "English (UK)", voice_name: "George" },
-    KokoroVoiceInfo { id: "bm_lewis", language_code: "en-GB", language_name: "English (UK)", voice_name: "Lewis" },
-    KokoroVoiceInfo { id: "ef_dora", language_code: "es", language_name: "Español", voice_name: "Dora" },
-    KokoroVoiceInfo { id: "em_alex", language_code: "es", language_name: "Español", voice_name: "Alex" },
-    KokoroVoiceInfo { id: "em_santa", language_code: "es", language_name: "Español", voice_name: "Santa" },
-    KokoroVoiceInfo { id: "ff_siwis", language_code: "fr", language_name: "Français", voice_name: "Siwis" },
-    KokoroVoiceInfo { id: "hf_alpha", language_code: "hi", language_name: "हिन्दी", voice_name: "Alpha" },
-    KokoroVoiceInfo { id: "hf_beta", language_code: "hi", language_name: "हिन्दी", voice_name: "Beta" },
-    KokoroVoiceInfo { id: "hm_omega", language_code: "hi", language_name: "हिन्दी", voice_name: "Omega" },
-    KokoroVoiceInfo { id: "hm_psi", language_code: "hi", language_name: "हिन्दी", voice_name: "Psi" },
-    KokoroVoiceInfo { id: "if_sara", language_code: "it", language_name: "Italiano", voice_name: "Sara" },
-    KokoroVoiceInfo { id: "im_nicola", language_code: "it", language_name: "Italiano", voice_name: "Nicola" },
-    KokoroVoiceInfo { id: "jf_alpha", language_code: "ja", language_name: "日本語", voice_name: "Alpha" },
-    KokoroVoiceInfo { id: "jf_gongitsune", language_code: "ja", language_name: "日本語", voice_name: "Gongitsune" },
-    KokoroVoiceInfo { id: "jf_nezumi", language_code: "ja", language_name: "日本語", voice_name: "Nezumi" },
-    KokoroVoiceInfo { id: "jf_tebukuro", language_code: "ja", language_name: "日本語", voice_name: "Tebukuro" },
-    KokoroVoiceInfo { id: "jm_kumo", language_code: "ja", language_name: "日本語", voice_name: "Kumo" },
-    KokoroVoiceInfo { id: "pf_dora", language_code: "pt-BR", language_name: "Português (Brasil)", voice_name: "Dora" },
-    KokoroVoiceInfo { id: "pm_alex", language_code: "pt-BR", language_name: "Português (Brasil)", voice_name: "Alex" },
-    KokoroVoiceInfo { id: "pm_santa", language_code: "pt-BR", language_name: "Português (Brasil)", voice_name: "Santa" },
-    KokoroVoiceInfo { id: "zf_xiaobei", language_code: "zh", language_name: "中文", voice_name: "Xiaobei" },
-    KokoroVoiceInfo { id: "zf_xiaoni", language_code: "zh", language_name: "中文", voice_name: "Xiaoni" },
-    KokoroVoiceInfo { id: "zf_xiaoxiao", language_code: "zh", language_name: "中文", voice_name: "Xiaoxiao" },
-    KokoroVoiceInfo { id: "zf_xiaoyi", language_code: "zh", language_name: "中文", voice_name: "Xiaoyi" },
-    KokoroVoiceInfo { id: "zm_yunjian", language_code: "zh", language_name: "中文", voice_name: "Yunjian" },
-    KokoroVoiceInfo { id: "zm_yunxi", language_code: "zh", language_name: "中文", voice_name: "Yunxi" },
-    KokoroVoiceInfo { id: "zm_yunxia", language_code: "zh", language_name: "中文", voice_name: "Yunxia" },
-    KokoroVoiceInfo { id: "zm_yunyang", language_code: "zh", language_name: "中文", voice_name: "Yunyang" },
+    KokoroVoiceInfo { id: "af_alloy", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Alloy", voice_name_ru: "Аллой" },
+    KokoroVoiceInfo { id: "af_aoede", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Aoede", voice_name_ru: "Аоде" },
+    KokoroVoiceInfo { id: "af_bella", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Bella", voice_name_ru: "Белла" },
+    KokoroVoiceInfo { id: "af_heart", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Heart", voice_name_ru: "Харт" },
+    KokoroVoiceInfo { id: "af_jessica", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Jessica", voice_name_ru: "Джессика" },
+    KokoroVoiceInfo { id: "af_kore", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Kore", voice_name_ru: "Коре" },
+    KokoroVoiceInfo { id: "af_nicole", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Nicole", voice_name_ru: "Николь" },
+    KokoroVoiceInfo { id: "af_nova", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Nova", voice_name_ru: "Нова" },
+    KokoroVoiceInfo { id: "af_river", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "River", voice_name_ru: "Ривер" },
+    KokoroVoiceInfo { id: "af_sarah", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Sarah", voice_name_ru: "Сара" },
+    KokoroVoiceInfo { id: "af_sky", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Sky", voice_name_ru: "Скай" },
+    KokoroVoiceInfo { id: "am_adam", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Adam", voice_name_ru: "Адам" },
+    KokoroVoiceInfo { id: "am_echo", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Echo", voice_name_ru: "Эхо" },
+    KokoroVoiceInfo { id: "am_eric", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Eric", voice_name_ru: "Эрик" },
+    KokoroVoiceInfo { id: "am_fenrir", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Fenrir", voice_name_ru: "Фенрир" },
+    KokoroVoiceInfo { id: "am_liam", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Liam", voice_name_ru: "Лиам" },
+    KokoroVoiceInfo { id: "am_michael", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Michael", voice_name_ru: "Майкл" },
+    KokoroVoiceInfo { id: "am_onyx", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Onyx", voice_name_ru: "Оникс" },
+    KokoroVoiceInfo { id: "am_puck", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Puck", voice_name_ru: "Пак" },
+    KokoroVoiceInfo { id: "am_santa", language_code: "en-US", language_name: "English (US)", language_name_ru: "Английский (США)", voice_name: "Santa", voice_name_ru: "Санта" },
+    KokoroVoiceInfo { id: "bf_alice", language_code: "en-GB", language_name: "English (UK)", language_name_ru: "Английский (Великобритания)", voice_name: "Alice", voice_name_ru: "Алиса" },
+    KokoroVoiceInfo { id: "bf_emma", language_code: "en-GB", language_name: "English (UK)", language_name_ru: "Английский (Великобритания)", voice_name: "Emma", voice_name_ru: "Эмма" },
+    KokoroVoiceInfo { id: "bf_isabella", language_code: "en-GB", language_name: "English (UK)", language_name_ru: "Английский (Великобритания)", voice_name: "Isabella", voice_name_ru: "Изабелла" },
+    KokoroVoiceInfo { id: "bf_lily", language_code: "en-GB", language_name: "English (UK)", language_name_ru: "Английский (Великобритания)", voice_name: "Lily", voice_name_ru: "Лили" },
+    KokoroVoiceInfo { id: "bm_daniel", language_code: "en-GB", language_name: "English (UK)", language_name_ru: "Английский (Великобритания)", voice_name: "Daniel", voice_name_ru: "Дэниел" },
+    KokoroVoiceInfo { id: "bm_fable", language_code: "en-GB", language_name: "English (UK)", language_name_ru: "Английский (Великобритания)", voice_name: "Fable", voice_name_ru: "Фейбл" },
+    KokoroVoiceInfo { id: "bm_george", language_code: "en-GB", language_name: "English (UK)", language_name_ru: "Английский (Великобритания)", voice_name: "George", voice_name_ru: "Джордж" },
+    KokoroVoiceInfo { id: "bm_lewis", language_code: "en-GB", language_name: "English (UK)", language_name_ru: "Английский (Великобритания)", voice_name: "Lewis", voice_name_ru: "Льюис" },
+    KokoroVoiceInfo { id: "ef_dora", language_code: "es", language_name: "Spanish", language_name_ru: "Испанский", voice_name: "Dora", voice_name_ru: "Дора" },
+    KokoroVoiceInfo { id: "em_alex", language_code: "es", language_name: "Spanish", language_name_ru: "Испанский", voice_name: "Alex", voice_name_ru: "Алекс" },
+    KokoroVoiceInfo { id: "em_santa", language_code: "es", language_name: "Spanish", language_name_ru: "Испанский", voice_name: "Santa", voice_name_ru: "Санта" },
+    KokoroVoiceInfo { id: "ff_siwis", language_code: "fr", language_name: "French", language_name_ru: "Французский", voice_name: "Siwis", voice_name_ru: "Сивис" },
+    KokoroVoiceInfo { id: "hf_alpha", language_code: "hi", language_name: "Hindi", language_name_ru: "Хинди", voice_name: "Alpha", voice_name_ru: "Альфа" },
+    KokoroVoiceInfo { id: "hf_beta", language_code: "hi", language_name: "Hindi", language_name_ru: "Хинди", voice_name: "Beta", voice_name_ru: "Бета" },
+    KokoroVoiceInfo { id: "hm_omega", language_code: "hi", language_name: "Hindi", language_name_ru: "Хинди", voice_name: "Omega", voice_name_ru: "Омега" },
+    KokoroVoiceInfo { id: "hm_psi", language_code: "hi", language_name: "Hindi", language_name_ru: "Хинди", voice_name: "Psi", voice_name_ru: "Пси" },
+    KokoroVoiceInfo { id: "if_sara", language_code: "it", language_name: "Italian", language_name_ru: "Итальянский", voice_name: "Sara", voice_name_ru: "Сара" },
+    KokoroVoiceInfo { id: "im_nicola", language_code: "it", language_name: "Italian", language_name_ru: "Итальянский", voice_name: "Nicola", voice_name_ru: "Никола" },
+    KokoroVoiceInfo { id: "jf_alpha", language_code: "ja", language_name: "Japanese", language_name_ru: "Японский", voice_name: "Alpha", voice_name_ru: "Альфа" },
+    KokoroVoiceInfo { id: "jf_gongitsune", language_code: "ja", language_name: "Japanese", language_name_ru: "Японский", voice_name: "Gongitsune", voice_name_ru: "Гонгицунэ" },
+    KokoroVoiceInfo { id: "jf_nezumi", language_code: "ja", language_name: "Japanese", language_name_ru: "Японский", voice_name: "Nezumi", voice_name_ru: "Незуми" },
+    KokoroVoiceInfo { id: "jf_tebukuro", language_code: "ja", language_name: "Japanese", language_name_ru: "Японский", voice_name: "Tebukuro", voice_name_ru: "Тэбукуро" },
+    KokoroVoiceInfo { id: "jm_kumo", language_code: "ja", language_name: "Japanese", language_name_ru: "Японский", voice_name: "Kumo", voice_name_ru: "Кумо" },
+    KokoroVoiceInfo { id: "pf_dora", language_code: "pt-BR", language_name: "Portuguese (Brazil)", language_name_ru: "Португальский (Бразилия)", voice_name: "Dora", voice_name_ru: "Дора" },
+    KokoroVoiceInfo { id: "pm_alex", language_code: "pt-BR", language_name: "Portuguese (Brazil)", language_name_ru: "Португальский (Бразилия)", voice_name: "Alex", voice_name_ru: "Алекс" },
+    KokoroVoiceInfo { id: "pm_santa", language_code: "pt-BR", language_name: "Portuguese (Brazil)", language_name_ru: "Португальский (Бразилия)", voice_name: "Santa", voice_name_ru: "Санта" },
+    KokoroVoiceInfo { id: "zf_xiaobei", language_code: "zh", language_name: "Chinese (Mandarin)", language_name_ru: "Китайский (мандарин)", voice_name: "Xiaobei", voice_name_ru: "Сяобэй" },
+    KokoroVoiceInfo { id: "zf_xiaoni", language_code: "zh", language_name: "Chinese (Mandarin)", language_name_ru: "Китайский (мандарин)", voice_name: "Xiaoni", voice_name_ru: "Сяони" },
+    KokoroVoiceInfo { id: "zf_xiaoxiao", language_code: "zh", language_name: "Chinese (Mandarin)", language_name_ru: "Китайский (мандарин)", voice_name: "Xiaoxiao", voice_name_ru: "Сяосяо" },
+    KokoroVoiceInfo { id: "zf_xiaoyi", language_code: "zh", language_name: "Chinese (Mandarin)", language_name_ru: "Китайский (мандарин)", voice_name: "Xiaoyi", voice_name_ru: "Сяои" },
+    KokoroVoiceInfo { id: "zm_yunjian", language_code: "zh", language_name: "Chinese (Mandarin)", language_name_ru: "Китайский (мандарин)", voice_name: "Yunjian", voice_name_ru: "Юньцзянь" },
+    KokoroVoiceInfo { id: "zm_yunxi", language_code: "zh", language_name: "Chinese (Mandarin)", language_name_ru: "Китайский (мандарин)", voice_name: "Yunxi", voice_name_ru: "Юньси" },
+    KokoroVoiceInfo { id: "zm_yunxia", language_code: "zh", language_name: "Chinese (Mandarin)", language_name_ru: "Китайский (мандарин)", voice_name: "Yunxia", voice_name_ru: "Юнься" },
+    KokoroVoiceInfo { id: "zm_yunyang", language_code: "zh", language_name: "Chinese (Mandarin)", language_name_ru: "Китайский (мандарин)", voice_name: "Yunyang", voice_name_ru: "Юньян" },
 ];
 
-pub fn kokoro_languages() -> Vec<(&'static str, &'static str)> {
+pub fn kokoro_languages(lang: crate::labels::Lang) -> Vec<(&'static str, &'static str)> {
     let mut languages = BTreeMap::new();
     for voice in KOKORO_VOICES {
-        languages.insert(voice.language_code, voice.language_name);
+        let name = if lang == crate::labels::Lang::Ru {
+            voice.language_name_ru
+        } else {
+            voice.language_name
+        };
+        languages.insert(voice.language_code, name);
     }
     languages.into_iter().collect()
 }
@@ -345,17 +663,18 @@ fn parse_piper_catalog(bytes: &[u8]) -> Result<Vec<PiperVoiceInfo>> {
             }
         }
         speakers.sort_by_key(|speaker| speaker.0);
-        let language_name = language["name_english"].as_str().unwrap_or(&language_code).to_owned();
-        let country = language["country_english"].as_str().unwrap_or("");
-        let language_name = if country.is_empty() {
-            language_name
+        let base_language_name = language["name_english"].as_str().unwrap_or(&language_code).to_owned();
+        let country_name = language["country_english"].as_str().unwrap_or("").to_owned();
+        let language_name = if country_name.is_empty() {
+            base_language_name
         } else {
-            format!("{language_name} ({country})")
+            format!("{base_language_name} ({country_name})")
         };
         voices.push(PiperVoiceInfo {
             id: id.clone(),
             language_code,
             language_name,
+            country_name,
             voice_name: value["name"].as_str().unwrap_or(id).to_owned(),
             quality: value["quality"].as_str().unwrap_or("unknown").to_owned(),
             model_file: model_file.clone(),
@@ -434,7 +753,7 @@ pub async fn install_piper_voice(
             None,
             Some(voice.model_size),
             progress.as_ref(),
-            &format!("Загрузка Piper: {} (модель)", voice.id),
+            &format!("Загрузка Piper: {} (модель)", voice.voice_name),
         ).await?;
     }
     if !config_path.is_file() || fs::metadata(&config_path)?.len() != voice.config_size {
@@ -449,7 +768,7 @@ pub async fn install_piper_voice(
             None,
             Some(voice.config_size),
             progress.as_ref(),
-            &format!("Загрузка Piper: {} (настройки)", voice.id),
+            &format!("Загрузка Piper: {} (настройки)", voice.voice_name),
         ).await?;
     }
     report_progress(progress.as_ref(), "Проверка голоса Piper", 0, None);
@@ -841,9 +1160,20 @@ fn install_python_package(
         fs::remove_dir_all(&stage)?;
     }
     fs::create_dir_all(&stage)?;
-    report_progress(progress, progress_stage, 0, None);
+    report_progress(
+        progress,
+        &format!("{progress_stage}: поиск Python 3.{minimum_python_minor}–3.13"),
+        0,
+        None,
+    );
 
     let (program, prefix) = find_python_launcher(minimum_python_minor)?;
+    report_progress(
+        progress,
+        &format!("{progress_stage}: загрузка библиотек через pip"),
+        0,
+        None,
+    );
     let mut command = Command::new(program);
     command.args(prefix)
         .args([
@@ -870,6 +1200,7 @@ fn install_python_package(
     }
     let output = child.wait_with_output()
         .context("Не удалось дождаться установки локального TTS")?;
+    report_progress(progress, "Проверка установленного Python-движка", 0, None);
     if !output.status.success()
         || !stage.join(package_dir).is_dir()
         || !stage.join("onnxruntime").is_dir()
@@ -1093,7 +1424,7 @@ mod tests {
     #[test]
     fn kokoro_catalog_contains_all_multilingual_voices_without_russian() {
         assert_eq!(KOKORO_VOICES.len(), 54);
-        let languages = kokoro_languages();
+        let languages = kokoro_languages(crate::labels::Lang::En);
         let codes = languages.iter().map(|(code, _)| *code).collect::<Vec<_>>();
         for required in ["en-GB", "en-US", "es", "fr", "hi", "it", "ja", "pt-BR", "zh"] {
             assert!(codes.contains(&required), "Missing Kokoro language {required}");
@@ -1102,7 +1433,50 @@ mod tests {
         for voice in KOKORO_VOICES {
             assert!(valid_voice_id(voice.id));
             assert!(kokoro_onnx_language(voice.language_code).is_ok());
+            assert!(!voice.voice_name_ru.trim().is_empty());
+            assert!(!voice.language_name_ru.trim().is_empty());
         }
+    }
+
+    #[test]
+    fn kokoro_catalog_localizes_languages_for_russian_interface() {
+        let languages = kokoro_languages(crate::labels::Lang::Ru);
+        assert!(languages.contains(&("en-US", "Английский (США)")));
+        assert!(languages.contains(&("en-GB", "Английский (Великобритания)")));
+        assert!(languages.contains(&("pt-BR", "Португальский (Бразилия)")));
+    }
+
+    #[test]
+    fn piper_voice_labels_are_localized() {
+        let voice = PiperVoiceInfo {
+            id: "en_US-lessac-medium".into(),
+            language_code: "en_US".into(),
+            language_name: "English (United States)".into(),
+            country_name: "United States".into(),
+            voice_name: "Lessac".into(),
+            quality: "medium".into(),
+            model_file: "voice.onnx".into(),
+            config_file: "voice.onnx.json".into(),
+            model_size: 1,
+            config_size: 1,
+            speakers: vec![(0, "Speaker 0".into())],
+        };
+        assert_eq!(
+            voice.language_label(crate::labels::Lang::Ru),
+            "Английский (США)"
+        );
+        assert_eq!(
+            voice.label(crate::labels::Lang::Ru),
+            "Лессак · среднее качество"
+        );
+        assert_eq!(
+            voice.label(crate::labels::Lang::En),
+            "Lessac · medium"
+        );
+        assert_eq!(
+            localized_speaker_name("Speaker 0", crate::labels::Lang::Ru),
+            "Спикер 0"
+        );
     }
 
     #[test]
