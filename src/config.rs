@@ -399,7 +399,7 @@ mod tests {
         let path = dir.path().join("settings.yml");
         fs::write(
             &path,
-            "config_version: 11\\ntts:\\n  provider: rhvoice\\n",
+            "config_version: 11\ntts:\n  provider: rhvoice\n",
         )
         .unwrap();
 
