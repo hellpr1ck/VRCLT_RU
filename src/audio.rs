@@ -17,6 +17,8 @@ use wasapi::*;
 pub mod mic_search;
 pub mod voice_sample;
 pub mod local_whisper;
+pub mod install;
+pub mod local_tts;
 mod source_gate;
 mod speech;
 
@@ -502,10 +504,44 @@ pub(crate) fn frame_processor<'a>(
     let barge = cfg.n("/audio/echo_guard_barge_in_multiplier", 3.) as f32;
     let mut last_voice = None::<Instant>;
     let mut own_voice = None::<Instant>;
+    let mut startup_buffering = false;
+    let mut startup_last_voice = Instant::now();
     Ok(move |frame: &mut [i16; FRAME]| -> Result<()> {
         let level = rms(frame);
         lane.level.store(level as u32, Ordering::Relaxed);
         if !lane.translating {
+            return Ok(());
+        }
+        if !lane.pipeline_ready.load(Ordering::Acquire) {
+            // Keep a short rolling speech buffer while Whisper/TTS/Argos start.
+            // That prevents the first sentence from disappearing during a cold start.
+            let now = Instant::now();
+            let source_open = match &mut source_gate {
+                Some(gate) => Some(gate.process(frame)?),
+                None => None,
+            };
+            let source_level = if source_open.is_some() { rms(frame) } else { level };
+            let detected = match source_open {
+                Some((aligned, detected)) => if aligned { source_level > 0. } else { detected },
+                None => source_level >= threshold,
+            };
+            let echo_blocked = !lane.inbound
+                && echo.lock().is_some_and(|at| now.saturating_duration_since(at) < hold);
+            if detected && !echo_blocked {
+                startup_buffering = true;
+                startup_last_voice = now;
+            }
+            if startup_buffering && now.saturating_duration_since(startup_last_voice) <= Duration::from_secs(1) {
+                filter.process(frame, &mut filtered);
+                encoded.clear();
+                for sample in &filtered {
+                    encoded.extend_from_slice(&sample.to_le_bytes());
+                }
+                lane.input.push(&encoded);
+                lane.wake.notify_one();
+            } else {
+                startup_buffering = false;
+            }
             return Ok(());
         }
         let enabled = lane.speech_filter.load(Ordering::Relaxed);

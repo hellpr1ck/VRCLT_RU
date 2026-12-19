@@ -24,6 +24,7 @@ const OUTPUT_RATE: u32 = 24_000;
 const MAX_UTTERANCE_SECONDS: usize = 20;
 const END_SILENCE: Duration = Duration::from_millis(550);
 static ARGOS_WORKER: OnceLock<Mutex<Weak<Mutex<ArgosWorker>>>> = OnceLock::new();
+type ArgosSession = Arc<Mutex<Option<Arc<Mutex<ArgosWorker>>>>>;
 
 struct ArgosWorker {
     child: Child,
@@ -175,12 +176,32 @@ fn shared_argos_worker() -> Result<Arc<Mutex<ArgosWorker>>> {
     Ok(worker)
 }
 
+async fn session_argos_worker(session: ArgosSession) -> Result<Arc<Mutex<ArgosWorker>>> {
+    if let Some(worker) = session.lock().as_ref().cloned() {
+        return Ok(worker);
+    }
+
+    let worker = tokio::task::spawn_blocking(shared_argos_worker).await??;
+    let mut cached = session.lock();
+    if let Some(existing) = cached.as_ref() {
+        Ok(existing.clone())
+    } else {
+        *cached = Some(worker.clone());
+        Ok(worker)
+    }
+}
+
 fn set_lane_status(lane: &Lane, message: impl Into<String>) {
     *lane.provider_status.lock() = message.into();
     lane.repaint();
 }
 
 pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
+    let target_language = cfg.s(Config::target_path(lane.inbound));
+    let target_base = target_language.trim().to_ascii_lowercase()
+        .split(['-', '_']).next().unwrap_or("");
+    // Russian TTS is intentionally disabled; Russian subtitles and translation still work.
+    let speak = speak && target_base != "ru";
     let stt_provider = cfg.s("/stt/provider");
     let tts_provider = cfg.s("/tts/provider");
     let needs_voicekit = stt_provider == "voicekit" || (speak && tts_provider == "voicekit");
@@ -230,13 +251,87 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
         None
     };
 
-    // Try to keep the local Argos worker ready for the whole session.
-    // Missing Python/models are non-fatal: cloud translation still runs and
-    // the local error is reported only if the fallback chain reaches Argos.
-    let local_argos = match tokio::task::spawn_blocking(shared_argos_worker).await {
-        Ok(Ok(worker)) => Some(worker),
-        _ => None,
+    let local_tts = if speak && matches!(tts_provider, "kokoro" | "piper") {
+        let voice = if tts_provider == "kokoro" {
+            cfg.s("/tts/kokoro_voice")
+        } else {
+            cfg.s("/tts/piper_voice")
+        };
+        let speaker_id = cfg.n("/tts/piper_speaker", 0.0).max(0.0) as u32;
+        lane.phase(Phase::Connecting);
+        set_lane_status(
+            &lane,
+            if cfg.s("/ui/lang") == "en" {
+                "Loading local voice..."
+            } else {
+                "Загрузка локального голоса..."
+            },
+        );
+        match tokio::time::timeout(
+            Duration::from_secs(120),
+            crate::audio::local_tts::LocalTts::prepare(
+                tts_provider,
+                target_language,
+                voice,
+                speaker_id,
+            ),
+        )
+        .await
+        {
+            Ok(Ok(engine)) => {
+                *lane.provider_status.lock() = String::new();
+                Some(Arc::new(engine))
+            }
+            Ok(Err(error)) => {
+                *lane.provider_status.lock() = String::new();
+                *lane.issue.lock() = format!("TTS: {error:#}");
+                lane.phase(Phase::Stopped);
+                return;
+            }
+            Err(_) => {
+                *lane.provider_status.lock() = String::new();
+                *lane.issue.lock() =
+                    "Загрузка локального голоса превысила лимит ожидания 2 минуты.".into();
+                lane.phase(Phase::Stopped);
+                return;
+            }
+        }
+    } else {
+        None
     };
+
+    // Argos is prewarmed only when explicitly selected as the primary translator.
+    // With cloud translators it remains lazy and starts only if a real phrase
+    // reaches it as a fallback.
+    let local_argos: ArgosSession = Arc::new(Mutex::new(None));
+    if cfg.s("/translation/provider") == "argos" {
+        set_lane_status(
+            &lane,
+            if cfg.s("/ui/lang") == "en" {
+                "Loading Argos..."
+            } else {
+                "Запуск Argos..."
+            },
+        );
+        match tokio::task::spawn_blocking(shared_argos_worker).await {
+            Ok(Ok(worker)) => {
+                *local_argos.lock() = Some(worker);
+                *lane.provider_status.lock() = String::new();
+            }
+            Ok(Err(error)) => {
+                *lane.provider_status.lock() = String::new();
+                *lane.issue.lock() = format!("Argos: {error:#}");
+                lane.phase(Phase::Stopped);
+                return;
+            }
+            Err(error) => {
+                *lane.provider_status.lock() = String::new();
+                *lane.issue.lock() = format!("Argos: {error}");
+                lane.phase(Phase::Stopped);
+                return;
+            }
+        }
+    }
 
     let client = match Client::builder()
         .connect_timeout(Duration::from_secs(8))
@@ -257,6 +352,7 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
     let worker_client = client.clone();
     let worker_argos = local_argos.clone();
     let worker_whisper = local_whisper.clone();
+    let worker_tts = local_tts.clone();
     // A JoinSet owns the phrase worker. If the route is stopped and this future is
     // aborted, dropping the set also aborts any in-flight HTTP request.
     let mut workers = tokio::task::JoinSet::new();
@@ -275,6 +371,7 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
                 speak,
                 worker_argos.clone(),
                 worker_whisper.clone(),
+                worker_tts.clone(),
             )
             .await
             {
@@ -295,7 +392,9 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
     let mut utterance = Vec::<u8>::with_capacity(SAMPLE_RATE as usize * 2 * 8);
     let mut last_audio = Instant::now();
     // Local capture already appends its configured VAD hangover to the queue.
-    // Wait only briefly after that audio tail has drained before submitting a phrase.
+    // Capture was gated while the local recognizer and voice were warming up.
+    *lane.provider_status.lock() = String::new();
+    lane.pipeline_ready.store(true, std::sync::atomic::Ordering::Release);
     lane.phase(Phase::Listening);
 
     while lane.alive() {
@@ -344,8 +443,9 @@ async fn process_utterance(
     voicekit_key: &str,
     pcm: &[u8],
     speak: bool,
-    local_argos: Option<Arc<Mutex<ArgosWorker>>>,
+    local_argos: ArgosSession,
     local_whisper: Option<Arc<crate::audio::local_whisper::LocalWhisper>>,
+    local_tts: Option<Arc<crate::audio::local_tts::LocalTts>>,
 ) -> Result<()> {
     let stt_provider = cfg.s("/stt/provider");
     let whisper_result = if stt_provider == "whisper" {
@@ -469,23 +569,20 @@ async fn process_utterance(
     lane.language_fragment(false, translated.trim(), "", &source_language);
 
     if speak {
-        let audio = match synthesize(
-            client,
-            cfg,
-            voicekit_key,
-            translated.trim(),
-            target_language,
-        )
-        .await {
-            Ok(audio) => audio,
-            Err(primary) if cfg.s("/tts/provider") == "voicekit" => {
-                synthesize_rhvoice(translated.trim(), target_language)
-                    .await
-                    .map_err(|fallback| anyhow!(
-                        "Voice Kit TTS failed ({primary}); RHVoice fallback failed ({fallback})"
-                    ))?
+        let audio = match cfg.s("/tts/provider") {
+            "voicekit" => synthesize_voicekit(
+                client,
+                cfg,
+                voicekit_key,
+                translated.trim(),
+                target_language,
+            ).await?,
+            "kokoro" | "piper" => {
+                local_tts.as_ref()
+                    .context("Локальный TTS не был загружен при запуске сессии")?
+                    .synthesize(translated.trim()).await?
             }
-            Err(error) => return Err(error),
+            other => bail!("Неизвестный движок озвучки: {other}"),
         };
         if !audio.is_empty() {
             lane.play(&audio);
@@ -516,7 +613,7 @@ async fn translate(
     text: &str,
     source: &str,
     target: &str,
-    local_argos: Option<Arc<Mutex<ArgosWorker>>>,
+    local_argos: ArgosSession,
 ) -> Result<String> {
     let configured = cfg.s("/translation/provider");
     let override_provider = lane.provider_override.lock().clone();
@@ -623,15 +720,12 @@ async fn translate(
 }
 
 async fn translate_local_argos_fallback(
-    worker: Option<Arc<Mutex<ArgosWorker>>>,
+    session: ArgosSession,
     text: &str,
     source: &str,
     target: &str,
 ) -> Result<String> {
-    let worker = match worker {
-        Some(worker) => worker,
-        None => tokio::task::spawn_blocking(shared_argos_worker).await??,
-    };
+    let worker = session_argos_worker(session).await?;
     // "auto" is only used for incoming cloud-detected speech. The local backup
     // uses the configured default source language (English) for Argos RU/EN pairs.
     let local_source = if source.trim().eq_ignore_ascii_case("auto") {
@@ -787,25 +881,6 @@ async fn translate_mymemory(
     Ok(translated.join(" "))
 }
 
-async fn synthesize(
-    client: &Client,
-    cfg: &Config,
-    voicekit_key: &str,
-    text: &str,
-    language: &str,
-) -> Result<Vec<u8>> {
-    match cfg.s("/tts/provider") {
-        "rhvoice" => {
-            ensure!(
-                Config::rhvoice_tts_supports(language),
-                "RHVoice не поддерживает язык {language}; выбери Voice Kit или отключи озвучку"
-            );
-            synthesize_rhvoice(text, language).await
-        }
-        _ => synthesize_voicekit(client, cfg, voicekit_key, text, language).await,
-    }
-}
-
 async fn synthesize_voicekit(
     client: &Client,
     cfg: &Config,
@@ -835,74 +910,6 @@ async fn synthesize_voicekit(
     let audio = response_bytes(response, "Озвучка Voice Kit").await?;
     wav_to_pcm24k(&audio)
 }
-async fn synthesize_rhvoice(text: &str, language: &str) -> Result<Vec<u8>> {
-    let locale = match language_code(language).as_str() {
-        "ru" => "ru",
-        "en" => "en",
-        "pt" => "pt",
-        "uk" => "uk",
-        "pl" => "pl",
-        "ka" => "ka",
-        "tt" => "tt",
-        "ky" => "ky",
-        "eo" => "eo",
-        "mk" => "mk",
-        "sq" => "sq",
-        _ => bail!("RHVoice не поддерживает язык {language}"),
-    };
-    let text = text.to_owned();
-    let audio = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
-        let dir = tempfile::tempdir()?;
-        let text_path = dir.path().join("speech.txt");
-        let wav_path = dir.path().join("speech.wav");
-        fs::write(&text_path, text)?;
-
-        let script = r#"
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Speech
-$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$culture = $env:VRCLT_TTS_CULTURE
-$v = $s.GetInstalledVoices() | Where-Object {
-    $_.VoiceInfo.Culture.Name.StartsWith($culture, [System.StringComparison]::OrdinalIgnoreCase) -and
-    ($_.VoiceInfo.Name -match 'RHVoice|Bdl' -or $_.VoiceInfo.Description -match 'RHVoice')
-} | Select-Object -First 1
-if ($null -eq $v) { throw "Не найден голос RHVoice для языка $culture. Установи голос RHVoice." }
-$s.SelectVoice($v.VoiceInfo.Name)
-$s.SetOutputToWaveFile($env:VRCLT_TTS_WAV)
-$phrase = [System.IO.File]::ReadAllText($env:VRCLT_TTS_TEXT, [System.Text.Encoding]::UTF8)
-$s.Speak($phrase)
-$s.Dispose()
-"#;
-        let mut powershell = Command::new("powershell.exe");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            powershell.creation_flags(0x0800_0000);
-        }
-        let mut child = powershell
-            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
-            .env("VRCLT_TTS_CULTURE", locale)
-            .env("VRCLT_TTS_TEXT", &text_path)
-            .env("VRCLT_TTS_WAV", &wav_path)
-            .spawn()
-            .context("Не удалось запустить Windows SAPI")?;
-        if let Err(error) = crate::platform::assign_child_process(child.id()) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(error).context("Не удалось зарегистрировать PowerShell для корректного завершения");
-        }
-        let status = child.wait_with_output().context("Не удалось дождаться Windows SAPI")?;
-        ensure!(
-            status.status.success(),
-            "RHVoice/SAPI: {}",
-            String::from_utf8_lossy(&status.stderr).trim()
-        );
-        let wav = fs::read(&wav_path).context("RHVoice не создал WAV-файл")?;
-        wav_to_pcm24k(&wav)
-    }).await??;
-    Ok(audio)
-}
-
 async fn json_response(response: reqwest::Response, service: &str) -> Result<Value> {
     let status = response.status();
     let body = response.bytes().await?;

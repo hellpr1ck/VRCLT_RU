@@ -7,6 +7,14 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Release artifacts are attached to [GitHub Releases](https://github.com/VRCLT/VRCLT/releases)
 as a Windows x64 executable and a ZIP, each with its SHA-256 checksum.
 
+## [2.2.3] - 2026-12-19
+
+- Show live download progress for Whisper, Kokoro, and Piper model installation. Non-download preparation steps now show an animated progress state rather than appearing idle.
+- Start the Argos/Python worker only when a real phrase reaches Argos as the primary or fallback translator. Keep one shared worker for the current session, then stop it when the session ends.
+- Buffer the first speech frames separately while the selected recognizer and local voice engine are loading, then feed them into the translation queue after startup.
+- Replace RHVoice with local Kokoro and Piper speech synthesis. Install and remove one chosen voice at a time, expose all 54 Kokoro voices across nine language groups, filter both voice lists by language, expose Piper speaker variants, and omit Russian TTS.
+- Keep Kokoro and Piper runtime files and selected models beside VRCLT.exe under `data/models/tts`. Piper runs as a separate local process and its GPL-3.0 license is included in the third-party notices.
+
 ## [2.2.2] - 2026-12-11
 
 - Soniox translated voice starts while a long sentence is still being spoken. Soniox translates clause by clause, but its voice does not begin a short text until the text has ended, and VRCLT ended the text only with the sentence. A clause that ends in punctuation is now spoken as soon as its translation is final, and the next clause is synthesized in the meantime. With a 12-second sentence of four clauses (synthesized Korean speech translated to Japanese) the voice started 3.5 seconds sooner and finished 4.4 seconds sooner. A single short sentence is unchanged. Each clause is synthesized on its own, so the intonation starts again at each clause.

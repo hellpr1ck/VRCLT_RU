@@ -107,7 +107,7 @@ impl Config {
             if !["voicekit", "vosk", "whisper"].contains(&cfg.s("/stt/provider")) {
                 cfg.data["stt"]["provider"] = "voicekit".into();
             }
-            cfg.data["tts"]["provider"] = "rhvoice".into();
+            cfg.data["tts"]["provider"] = "piper".into();
             if cfg.s("/ui/lang") != "en" {
                 cfg.data["ui"]["lang"] = "ru".into();
             }
@@ -181,7 +181,27 @@ impl Config {
         if let Some(root) = cfg.data.as_object_mut() {
             root.remove("gigachat");
         }
-        cfg.data["config_version"] = 11.into();
+        // RHVoice is retired. Preserve Voice Kit, and move all local TTS
+        // users to Piper; the selected Piper/Kokoro voice is installed separately.
+        if cfg.s("/tts/provider") == "rhvoice" {
+            cfg.data["tts"]["provider"] = "piper".into();
+        }
+        if !["piper", "kokoro", "voicekit"].contains(&cfg.s("/tts/provider")) {
+            cfg.data["tts"]["provider"] = "piper".into();
+        }
+        if cfg.s("/tts/piper_language").is_empty() {
+            cfg.data["tts"]["piper_language"] = "en_US".into();
+        }
+        if cfg.s("/tts/piper_voice").is_empty() {
+            cfg.data["tts"]["piper_voice"] = "en_US-lessac-medium".into();
+        }
+        if cfg.s("/tts/kokoro_language").is_empty() {
+            cfg.data["tts"]["kokoro_language"] = "en-US".into();
+        }
+        if cfg.s("/tts/kokoro_voice").is_empty() {
+            cfg.data["tts"]["kokoro_voice"] = "af_heart".into();
+        }
+        cfg.data["config_version"] = 12.into();
         if let Some(lines) = cfg.data["outbound"]["glossary"].as_array() {
             let terms = lines
                 .iter()
@@ -270,16 +290,6 @@ impl Config {
         }
     }
     pub fn engine(&self, _inbound: bool) -> &str { "voicekit" }
-    pub fn rhvoice_tts_supports(language: &str) -> bool {
-        let normalized = language.trim().to_ascii_lowercase().replace('_', "-");
-        if normalized == "pt-pt" {
-            return false;
-        }
-        matches!(
-            normalized.split('-').next().unwrap_or(""),
-            "ru" | "en" | "pt" | "uk" | "pl" | "ka" | "tt" | "ky" | "eo" | "mk" | "sq"
-        )
-    }
     pub fn voicekit_tts_supports(language: &str) -> bool {
         matches!(
             language
@@ -331,7 +341,7 @@ mod tests {
         cfg.save(&path).unwrap();
         let saved = Config::load(&path).unwrap();
         assert_eq!(saved.data["future"]["values"][1], 2);
-        assert_eq!(saved.data["config_version"].as_u64(), Some(11));
+        assert_eq!(saved.data["config_version"].as_u64(), Some(12));
     }
 
     #[test]
@@ -348,7 +358,7 @@ mod tests {
         assert_eq!(cfg.s("/translation/provider"), "google");
         assert!(cfg.data.get("gigachat").is_none());
         assert!(cfg.key("gigachat").is_empty());
-        assert_eq!(cfg.data["config_version"].as_u64(), Some(11));
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(12));
     }
 
     #[test]
@@ -364,7 +374,7 @@ mod tests {
 
             let cfg = Config::load(&path).unwrap();
             assert_eq!(cfg.s("/translation/provider"), "google");
-            assert_eq!(cfg.data["config_version"].as_u64(), Some(11));
+            assert_eq!(cfg.data["config_version"].as_u64(), Some(12));
         }
     }
 
@@ -377,10 +387,27 @@ mod tests {
         assert_eq!(cfg.engine(false), "voicekit");
         cfg.data["stt"]["provider"] = "whisper".into();
         cfg.data["translation"]["provider"] = "argos".into();
-        cfg.data["tts"]["provider"] = "rhvoice".into();
+        cfg.data["tts"]["provider"] = "piper".into();
         assert_eq!(cfg.s("/stt/provider"), "whisper");
         assert_eq!(cfg.s("/translation/provider"), "argos");
-        assert_eq!(cfg.s("/tts/provider"), "rhvoice");
+        assert_eq!(cfg.s("/tts/provider"), "piper");
+    }
+
+    #[test]
+    fn migrates_rhvoice_to_piper_without_changing_cloud_tts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.yml");
+        fs::write(
+            &path,
+            "config_version: 11\ntts:\n  provider: rhvoice\n",
+        )
+        .unwrap();
+
+        let cfg = Config::load(&path).unwrap();
+        assert_eq!(cfg.s("/tts/provider"), "piper");
+        assert_eq!(cfg.s("/tts/piper_language"), "en_US");
+        assert_eq!(cfg.s("/tts/piper_voice"), "en_US-lessac-medium");
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(12));
     }
 
     #[test]
@@ -397,7 +424,7 @@ mod tests {
         assert_eq!(cfg.s("/stt/provider"), "whisper");
         assert_eq!(cfg.s("/outbound/source_language"), "auto");
         assert_eq!(cfg.s("/inbound/source_language"), "auto");
-        assert_eq!(cfg.data["config_version"].as_u64(), Some(11));
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(12));
     }
 
     #[test]
@@ -414,7 +441,7 @@ mod tests {
         assert_eq!(cfg.s("/stt/provider"), "whisper");
         assert_eq!(cfg.s("/outbound/source_language"), "auto");
         assert_eq!(cfg.s("/inbound/source_language"), "auto");
-        assert_eq!(cfg.data["config_version"].as_u64(), Some(11));
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(12));
     }
 
     #[test]

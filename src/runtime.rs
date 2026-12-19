@@ -321,6 +321,8 @@ pub struct Lane {
     pub inbound: bool,
     pub rate: usize,
     pub translating: bool,
+    /// Speech frames are buffered separately until all selected engines have warmed up.
+    pub pipeline_ready: AtomicBool,
     pub speech_filter: AtomicBool,
     pub level: AtomicU32,
     pub wake: Notify,
@@ -356,10 +358,12 @@ impl Lane {
             inbound,
             rate,
             translating,
+            pipeline_ready: AtomicBool::new(!translating),
             speech_filter: AtomicBool::new(false),
             level: AtomicU32::new(0),
             wake: Notify::new(),
-            input: AudioQueue::new(rate * 2 * 6),
+            // Buffer up to 30 seconds so the first phrase survives a cold model startup.
+            input: AudioQueue::new(rate * 2 * 30),
             tts: Arc::new(AudioQueue::new(24000 * 2 * 45)),
             monitor: Mutex::default(),
             voice_volume: AtomicU32::new(100),
@@ -606,6 +610,9 @@ impl Route {
             speak,
             passthrough,
         } = route;
+        let target_base = cfg.s(Config::target_path(inbound)).trim().to_ascii_lowercase();
+        let target_base = target_base.split(['-', '_']).next().unwrap_or("");
+        let speak = speak && target_base != "ru";
         let rate = 16000;
         let mut lane = Lane::new(
             inbound,
@@ -626,6 +633,9 @@ impl Route {
             0.3
         });
         let lane = Arc::new(lane);
+        if translating {
+            lane.phase(Phase::Connecting);
+        }
         lane.speech_filter.store(
             cfg.b(Config::speech_filter_path(inbound)),
             Ordering::Relaxed,
