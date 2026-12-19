@@ -95,10 +95,7 @@ impl Row {
 
 pub fn recent(lane: &Lane, lang: Lang, count: usize, seconds: f64, source: bool) -> Vec<Row> {
     let transcript = lane.captions.lock();
-    let pending = transcript
-        .overlay_draft
-        .as_ref()
-        .unwrap_or(&transcript.pending);
+    let pending = &transcript.pending;
     let rows = transcript
         .history
         .iter()
