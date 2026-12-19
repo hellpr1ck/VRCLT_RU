@@ -619,6 +619,29 @@ fn legacy_data_root() -> Result<PathBuf> {
 }
 
 fn migrate_legacy_install(source: &Path, target: &Path) -> Result<()> {
+    fs::create_dir_all(target)?;
+    let target_runtime = target.join("runtime-cpu");
+    let target_model = target.join(MODEL_NAME);
+
+    // PR #13 already stored the CPU runtime beside VRCLT.exe, using the old
+    // runtime/ layout. Move that installation in place before checking AppData.
+    let in_place_runtime = target.join("runtime");
+    if target.join("runtime.complete").is_file()
+        && !target.join("runtime-cpu.complete").is_file()
+        && find_file(&in_place_runtime, "whisper-server.exe")?.is_some()
+    {
+        if target_runtime.exists() {
+            fs::remove_dir_all(&target_runtime)?;
+        }
+        fs::rename(&in_place_runtime, &target_runtime)
+            .or_else(|_| {
+                copy_directory(&in_place_runtime, &target_runtime)?;
+                fs::remove_dir_all(&in_place_runtime)
+            })?;
+        fs::write(target.join("runtime-cpu.complete"), b"ready")?;
+        let _ = fs::remove_file(target.join("runtime.complete"));
+    }
+
     if !source.is_dir() {
         return Ok(());
     }
@@ -631,8 +654,6 @@ fn migrate_legacy_install(source: &Path, target: &Path) -> Result<()> {
         return Ok(());
     }
 
-    fs::create_dir_all(target)?;
-    let target_runtime = target.join("runtime-cpu");
     if !target.join("runtime-cpu.complete").is_file() {
         if target_runtime.exists() {
             fs::remove_dir_all(&target_runtime)?;
@@ -645,7 +666,6 @@ fn migrate_legacy_install(source: &Path, target: &Path) -> Result<()> {
         fs::write(target.join("runtime-cpu.complete"), b"ready")?;
     }
 
-    let target_model = target.join(MODEL_NAME);
     if !target_model.is_file() {
         fs::copy(&source_model, &target_model)?;
     }
