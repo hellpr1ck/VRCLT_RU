@@ -1087,15 +1087,17 @@ impl Studio {
         }
 
         let busy = self.install_rx.is_some() || self.running;
-        ui.horizontal(|ui| {
-            ui.label("Доступные языки");
-            ComboBox::from_id_salt("kokoro-language")
-                .selected_text(languages.iter().find(|(code, _)| *code == language).map(|(_, name)| *name).unwrap_or("English (US)"))
-                .show_ui(ui, |ui| {
-                    for (code, name) in &languages {
-                        ui.selectable_value(&mut language, (*code).to_owned(), *name);
-                    }
-                });
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Доступные языки");
+                ComboBox::from_id_salt("kokoro-language")
+                    .selected_text(languages.iter().find(|(code, _)| *code == language).map(|(_, name)| *name).unwrap_or("English (US)"))
+                    .show_ui(ui, |ui| {
+                        for (code, name) in &languages {
+                            ui.selectable_value(&mut language, (*code).to_owned(), *name);
+                        }
+                    });
+            });
         });
         let voices = KOKORO_VOICES.iter()
             .filter(|item| item.language_code == language)
@@ -1103,15 +1105,17 @@ impl Studio {
         if !voices.iter().any(|item| item.id == voice) {
             voice = voices.first().map(|item| item.id.to_string()).unwrap_or_default();
         }
-        ui.horizontal(|ui| {
-            ui.label("Голос");
-            ComboBox::from_id_salt("kokoro-voice")
-                .selected_text(voices.iter().find(|item| item.id == voice).map(|item| item.voice_name).unwrap_or("Выбери голос"))
-                .show_ui(ui, |ui| {
-                    for item in &voices {
-                        ui.selectable_value(&mut voice, item.id.to_owned(), item.voice_name);
-                    }
-                });
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Голос");
+                ComboBox::from_id_salt("kokoro-voice")
+                    .selected_text(voices.iter().find(|item| item.id == voice).map(|item| item.voice_name).unwrap_or("Выбери голос"))
+                    .show_ui(ui, |ui| {
+                        for item in &voices {
+                            ui.selectable_value(&mut voice, item.id.to_owned(), item.voice_name);
+                        }
+                    });
+            });
         });
         self.draft.data["tts"]["kokoro_language"] = language.clone().into();
         self.draft.data["tts"]["kokoro_voice"] = voice.clone().into();
@@ -1199,16 +1203,18 @@ impl Studio {
         }
 
         let busy = self.running || self.install_rx.is_some();
-        ui.horizontal(|ui| {
-            ui.label("Доступные языки");
-            let selected_name = languages.get(&language).map(String::as_str).unwrap_or("Выбери язык");
-            ComboBox::from_id_salt("piper-language")
-                .selected_text(selected_name)
-                .show_ui(ui, |ui| {
-                    for (code, name) in &languages {
-                        ui.selectable_value(&mut language, code.clone(), name);
-                    }
-                });
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Доступные языки");
+                let selected_name = languages.get(&language).map(String::as_str).unwrap_or("Выбери язык");
+                ComboBox::from_id_salt("piper-language")
+                    .selected_text(selected_name)
+                    .show_ui(ui, |ui| {
+                        for (code, name) in &languages {
+                            ui.selectable_value(&mut language, code.clone(), name);
+                        }
+                    });
+            });
         });
         available = self.piper_catalog.iter()
             .filter(|voice| voice.language_code == language)
@@ -1217,18 +1223,20 @@ impl Studio {
         if !available.iter().any(|voice| voice.id == voice_id) {
             voice_id = available.first().map(|voice| voice.id.clone()).unwrap_or_default();
         }
-        ui.horizontal(|ui| {
-            ui.label("Голос");
-            let selected = available.iter().find(|voice| voice.id == voice_id)
-                .map(PiperVoiceInfo::label)
-                .unwrap_or_else(|| "Выбери голос".into());
-            ComboBox::from_id_salt("piper-voice")
-                .selected_text(selected)
-                .show_ui(ui, |ui| {
-                    for item in &available {
-                        ui.selectable_value(&mut voice_id, item.id.clone(), item.label());
-                    }
-                });
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Голос");
+                let selected = available.iter().find(|voice| voice.id == voice_id)
+                    .map(PiperVoiceInfo::label)
+                    .unwrap_or_else(|| "Выбери голос".into());
+                ComboBox::from_id_salt("piper-voice")
+                    .selected_text(selected)
+                    .show_ui(ui, |ui| {
+                        for item in &available {
+                            ui.selectable_value(&mut voice_id, item.id.clone(), item.label());
+                        }
+                    });
+            });
         });
         self.draft.data["tts"]["piper_language"] = language.clone().into();
         self.draft.data["tts"]["piper_voice"] = voice_id.clone().into();
@@ -1253,17 +1261,21 @@ impl Studio {
             if !voice.speakers.iter().any(|item| item.0 == speaker) {
                 speaker = voice.speakers.first().map(|item| item.0).unwrap_or(0);
             }
-            ui.horizontal(|ui| {
-                ui.label("Вариант голоса");
-                ComboBox::from_id_salt("piper-speaker")
-                    .selected_text(voice.speakers.iter().find(|item| item.0 == speaker).map(|item| item.1.as_str()).unwrap_or("По умолчанию"))
-                    .show_ui(ui, |ui| {
-                        for (id, name) in &voice.speakers {
-                            ui.selectable_value(&mut speaker, *id, name);
-                        }
-                    });
+            ui.add_enabled_ui(!busy, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Вариант голоса");
+                    ComboBox::from_id_salt("piper-speaker")
+                        .selected_text(voice.speakers.iter().find(|item| item.0 == speaker).map(|item| item.1.as_str()).unwrap_or("По умолчанию"))
+                        .show_ui(ui, |ui| {
+                            for (id, name) in &voice.speakers {
+                                ui.selectable_value(&mut speaker, *id, name);
+                            }
+                        });
+                });
             });
             self.draft.data["tts"]["piper_speaker"] = speaker.into();
+        } else {
+            self.draft.data["tts"]["piper_speaker"] = 0.into();
         }
         if ui.add_enabled(!busy, Button::new("Удалить все файлы Piper")).clicked() {
             match local_tts::uninstall_piper() {
