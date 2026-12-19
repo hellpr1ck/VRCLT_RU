@@ -253,7 +253,6 @@ pub fn engine_name(p: &str) -> &'static str {
     match p {
         "voicekit" => "Voice Kit",
         "google" => "Google Translate",
-        "vosk" => "Vosk",
         "argos" => "Argos Translate",
         "mymemory" => "MyMemory",
         _ => "Локальный / облачный сервис",
