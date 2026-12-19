@@ -67,6 +67,13 @@ impl ArgosWorker {
                 }
             };
 
+            if let Err(error) = crate::platform::assign_child_process(child.id()) {
+                let mut child = child;
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error).context("Не удалось зарегистрировать процесс Argos для корректного завершения");
+            }
+
             match Self::from_child(child) {
                 Ok(worker) => return Ok(worker),
                 Err(error) => last_error = format!("{error:#}"),
