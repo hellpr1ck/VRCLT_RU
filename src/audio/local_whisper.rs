@@ -393,8 +393,9 @@ impl LocalWhisper {
         if model_marker.is_file() && !model_size_valid {
             remove_stale_artifact(&model_marker)?;
             remove_stale_artifact(&model)?;
-        } else if model_size_valid && !model_marker.is_file() {
-            let valid = file_sha256(&model)?.eq_ignore_ascii_case(MODEL_SHA256);
+        } else if model.exists() && !model_marker.is_file() {
+            let valid = model_size_valid
+                && file_sha256(&model)?.eq_ignore_ascii_case(MODEL_SHA256);
             if valid {
                 fs::write(&model_marker, b"ready")?;
             } else {
