@@ -1055,15 +1055,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kokoro_catalog_only_exposes_the_published_english_locales() {
-        let locales = kokoro_languages();
-        assert_eq!(locales.len(), 2);
-        assert!(locales.iter().any(|(code, _)| *code == "en-US"));
-        assert!(locales.iter().any(|(code, _)| *code == "en-GB"));
-        assert!(KOKORO_VOICES.iter().all(|voice| {
-            matches!(voice.language_code, "en-US" | "en-GB")
-        }));
-        assert!(!KOKORO_VOICES.is_empty());
+    fn kokoro_catalog_contains_all_multilingual_voices_without_russian() {
+        assert_eq!(KOKORO_VOICES.len(), 54);
+        let languages = kokoro_languages();
+        let codes = languages.iter().map(|(code, _)| *code).collect::<Vec<_>>();
+        for required in ["en-GB", "en-US", "es", "fr", "hi", "it", "ja", "pt-BR", "zh"] {
+            assert!(codes.contains(&required), "Missing Kokoro language {required}");
+        }
+        assert!(!codes.iter().any(|code| code.to_ascii_lowercase().starts_with("ru")));
+        for voice in KOKORO_VOICES {
+            assert!(valid_voice_id(voice.id));
+            assert!(kokoro_onnx_language(voice.language_code).is_ok());
+        }
     }
 
     #[test]
@@ -1078,17 +1081,10 @@ mod tests {
                     "country_english": "United States"
                 },
                 "files": {
-                    "en/en_US/example/medium/en_US-example-medium.onnx": {
-                        "size_bytes": 123456
-                    },
-                    "en/en_US/example/medium/en_US-example-medium.onnx.json": {
-                        "size_bytes": 789
-                    }
+                    "en/en_US/example/medium/en_US-example-medium.onnx": {"size_bytes": 123456},
+                    "en/en_US/example/medium/en_US-example-medium.onnx.json": {"size_bytes": 789}
                 },
-                "speaker_id_map": {
-                    "Second": 1,
-                    "First": 0
-                }
+                "speaker_id_map": {"Second": 1, "First": 0}
             },
             "ru_RU-example-medium": {
                 "name": "Russian Example",
@@ -1099,12 +1095,8 @@ mod tests {
                     "country_english": "Russia"
                 },
                 "files": {
-                    "ru/ru_RU/example/medium/ru_RU-example-medium.onnx": {
-                        "size_bytes": 123456
-                    },
-                    "ru/ru_RU/example/medium/ru_RU-example-medium.onnx.json": {
-                        "size_bytes": 789
-                    }
+                    "ru/ru_RU/example/medium/ru_RU-example-medium.onnx": {"size_bytes": 123456},
+                    "ru/ru_RU/example/medium/ru_RU-example-medium.onnx.json": {"size_bytes": 789}
                 }
             }
         });
@@ -1137,65 +1129,5 @@ mod tests {
             }
         });
         assert!(parse_piper_catalog(&serde_json::to_vec(&catalog).unwrap()).is_err());
-    }
-}
-
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn kokoro_catalog_contains_all_multilingual_voices_without_russian() {
-        assert_eq!(KOKORO_VOICES.len(), 54);
-        let languages = kokoro_languages();
-        let codes = languages.iter().map(|(code, _)| *code).collect::<Vec<_>>();
-        for required in ["en-GB", "en-US", "es", "fr", "hi", "it", "ja", "pt-BR", "zh"] {
-            assert!(codes.contains(&required), "Missing Kokoro language {required}");
-        }
-        assert!(!codes.iter().any(|code| code.to_ascii_lowercase().starts_with("ru")));
-        for voice in KOKORO_VOICES {
-            assert!(valid_voice_id(voice.id));
-            assert!(kokoro_onnx_language(voice.language_code).is_ok());
-        }
-    }
-
-    #[test]
-    fn piper_catalog_filters_russian_and_keeps_model_and_speaker_metadata() {
-        let catalog = json!({
-            "en_US-lessac-medium": {
-                "name": "lessac",
-                "quality": "medium",
-                "language": {
-                    "code": "en_US",
-                    "name_english": "English",
-                    "country_english": "United States"
-                },
-                "files": {
-                    "en/en_US/lessac/medium/en_US-lessac-medium.onnx": {"size_bytes": 1000000},
-                    "en/en_US/lessac/medium/en_US-lessac-medium.onnx.json": {"size_bytes": 2400}
-                },
-                "speaker_id_map": {"speaker one": 0, "speaker two": 1}
-            },
-            "ru_RU-irina-medium": {
-                "name": "irina",
-                "quality": "medium",
-                "language": {
-                    "code": "ru_RU",
-                    "name_english": "Russian",
-                    "country_english": "Russia"
-                },
-                "files": {
-                    "ru/ru_RU/irina/medium/ru_RU-irina-medium.onnx": {"size_bytes": 1000000},
-                    "ru/ru_RU/irina/medium/ru_RU-irina-medium.onnx.json": {"size_bytes": 2400}
-                }
-            }
-        });
-        let voices = parse_piper_catalog(&serde_json::to_vec(&catalog).unwrap()).unwrap();
-        assert_eq!(voices.len(), 1);
-        assert_eq!(voices[0].id, "en_US-lessac-medium");
-        assert_eq!(voices[0].model_size, 1_000_000);
-        assert_eq!(voices[0].config_size, 2_400);
-        assert_eq!(voices[0].speakers.len(), 2);
     }
 }
