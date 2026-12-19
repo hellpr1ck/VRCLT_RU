@@ -434,6 +434,98 @@ impl LocalTts {
     }
 }
 
+struct KokoroWorker {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+
+impl KokoroWorker {
+    fn start(
+        voice_id: String,
+        language: String,
+        model: PathBuf,
+        voice_path: PathBuf,
+        runtime: PathBuf,
+    ) -> Result<Self> {
+        const SCRIPT: &str = include_str!("kokoro_worker.py");
+        let (program, prefix) = find_python_launcher()?;
+        let mut command = Command::new(program);
+        command.args(prefix)
+            .args(["-u", "-c", SCRIPT])
+            .arg(model)
+            .arg(voice_path)
+            .arg(&voice_id)
+            .arg(&language)
+            .env("PYTHONPATH", &runtime)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        add_runtime_dll_paths(&mut command, &runtime);
+        hide_console(&mut command);
+        let child = command.spawn().context("Не удалось запустить локальный Kokoro")?;
+        if let Err(error) = crate::platform::assign_child_process(child.id()) {
+            let mut child = child;
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error).context("Не удалось зарегистрировать процесс Kokoro для завершения");
+        }
+        Self::from_child(child)
+    }
+
+    fn from_child(mut child: Child) -> Result<Self> {
+        let (Some(input), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("Python Kokoro не открыл каналы управления");
+        };
+        let mut output = BufReader::new(stdout);
+        let mut line = String::new();
+        if output.read_line(&mut line)? == 0 {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("Kokoro завершился до загрузки модели");
+        }
+        let ready: Value = serde_json::from_str(&line).context("Kokoro вернул некорректный статус запуска")?;
+        if !ready["ready"].as_bool().unwrap_or(false) {
+            let detail = ready["error"].as_str().unwrap_or("Не удалось загрузить голос Kokoro");
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("Kokoro: {detail}");
+        }
+        Ok(Self { child, input, output })
+    }
+
+    fn synthesize(&mut self, text: &str) -> Result<Vec<u8>> {
+        ensure!(self.child.try_wait()?.is_none(), "Процесс Kokoro неожиданно завершился");
+        let request = json!({"text": text});
+        serde_json::to_writer(&mut self.input, &request)?;
+        self.input.write_all(b"\\n")?;
+        self.input.flush()?;
+        let mut line = String::new();
+        ensure!(self.output.read_line(&mut line)? > 0, "Kokoro остановился во время синтеза");
+        let response: Value = serde_json::from_str(&line).context("Kokoro вернул некорректный ответ")?;
+        if !response["ok"].as_bool().unwrap_or(false) {
+            bail!("Kokoro: {}", response["error"].as_str().unwrap_or("ошибка синтеза"));
+        }
+        let length = response["length"].as_u64().unwrap_or(0) as usize;
+        ensure!(length > 0 && length <= 64 * 1024 * 1024, "Kokoro вернул недопустимый размер PCM");
+        let mut pcm = vec![0u8; length];
+        self.output.read_exact(&mut pcm)?;
+        let mut terminator = [0u8; 1];
+        self.output.read_exact(&mut terminator)?;
+        ensure!(terminator[0] == b"\\n", "Нарушена граница ответа Kokoro");
+        Ok(pcm)
+    }
+}
+
+impl Drop for KokoroWorker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 struct PiperWorker {
     child: Child,
     input: ChildStdin,
