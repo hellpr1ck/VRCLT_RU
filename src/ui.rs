@@ -1082,7 +1082,7 @@ impl Studio {
             .filter(|voice| voice.language_code == language)
             .collect::<Vec<_>>();
         let mut voice = self.draft.s("/tts/kokoro_voice").to_owned();
-        if !voices.iter().any(|item| item.id == voice) {
+        if !voices.iter().any(|item| item.id == voice.as_str()) {
             voice = voices.first().map(|item| item.id.to_string()).unwrap_or_default();
         }
 
@@ -1091,7 +1091,7 @@ impl Studio {
             ui.horizontal(|ui| {
                 ui.label("Доступные языки");
                 ComboBox::from_id_salt("kokoro-language")
-                    .selected_text(languages.iter().find(|(code, _)| *code == language).map(|(_, name)| *name).unwrap_or("English (US)"))
+                    .selected_text(languages.iter().find(|(code, _)| *code == language.as_str()).map(|(_, name)| *name).unwrap_or("English (US)"))
                     .show_ui(ui, |ui| {
                         for (code, name) in &languages {
                             ui.selectable_value(&mut language, (*code).to_owned(), *name);
@@ -1109,7 +1109,7 @@ impl Studio {
             ui.horizontal(|ui| {
                 ui.label("Голос");
                 ComboBox::from_id_salt("kokoro-voice")
-                    .selected_text(voices.iter().find(|item| item.id == voice).map(|item| item.voice_name).unwrap_or("Выбери голос"))
+                    .selected_text(voices.iter().find(|item| item.id == voice.as_str()).map(|item| item.voice_name).unwrap_or("Выбери голос"))
                     .show_ui(ui, |ui| {
                         for item in &voices {
                             ui.selectable_value(&mut voice, item.id.to_owned(), item.voice_name);
