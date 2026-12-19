@@ -1,6 +1,17 @@
 import json
+import os
 import sys
 from pathlib import Path
+
+runtime = Path(os.environ.get("PYTHONPATH", ""))
+for candidate in (
+    runtime,
+    runtime / "onnxruntime" / "capi",
+    runtime / "kokoro_onnx",
+    runtime / "espeakng_loader",
+):
+    if candidate.is_dir() and hasattr(os, "add_dll_directory"):
+        os.add_dll_directory(str(candidate))
 
 import numpy as np
 
