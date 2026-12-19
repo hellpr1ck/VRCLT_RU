@@ -8,9 +8,10 @@ from pathlib import Path
 model_path = Path(sys.argv[1])
 config_path = Path(sys.argv[2])
 runtime = Path(os.environ.get("PYTHONPATH", ""))
+_DLL_DIRECTORY_HANDLES = []
 for candidate in (runtime / "onnxruntime" / "capi", runtime / "piper_tts"):
     if candidate.is_dir() and hasattr(os, "add_dll_directory"):
-        os.add_dll_directory(str(candidate))
+        _DLL_DIRECTORY_HANDLES.append(os.add_dll_directory(str(candidate)))
 
 try:
     from piper_tts import PiperVoice, SynthesisConfig
