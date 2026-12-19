@@ -1,0 +1,498 @@
+//! Optional offline multilingual speech recognition using whisper.cpp tiny.
+use anyhow::{Context, Result, bail, ensure};
+use parking_lot::Mutex;
+use reqwest::{Client, multipart};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::Read,
+    net::TcpListener,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{Arc, OnceLock, Weak},
+    time::{Duration, Instant},
+};
+use tokio::sync::Mutex as AsyncMutex;
+
+const RUNTIME_URL: &str =
+    "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip";
+const RUNTIME_SHA256: &str =
+    "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b";
+const MODEL_URL: &str =
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
+const MODEL_SHA256: &str =
+    "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21";
+const MODEL_NAME: &str = "ggml-tiny.bin";
+const MODEL_MAX_BYTES: usize = 90 * 1024 * 1024;
+const RUNTIME_MAX_BYTES: usize = 20 * 1024 * 1024;
+const RUNTIME_MAX_UNPACKED: u64 = 50 * 1024 * 1024;
+const SERVER_START_TIMEOUT: Duration = Duration::from_secs(90);
+const MIN_LANGUAGE_CONFIDENCE: f64 = 0.50;
+
+static START_LOCK: OnceLock<AsyncMutex<()>> = OnceLock::new();
+static SHARED_SERVER: OnceLock<Mutex<Weak<LocalWhisper>>> = OnceLock::new();
+
+struct ChildGuard(Option<Child>);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+pub struct LocalWhisper {
+    child: Mutex<Child>,
+    client: Client,
+    base_url: String,
+    inference_lock: AsyncMutex<()>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Transcription {
+    pub text: String,
+    pub language: String,
+    pub confidence: Option<f64>,
+}
+
+impl Transcription {
+    /// Require both Russian as the most likely language and a reasonable
+    /// probability before the microphone channel is allowed to translate.
+    pub fn is_confident_russian(&self) -> bool {
+        self.language == "ru"
+            && self.confidence
+                .map(|probability| probability >= MIN_LANGUAGE_CONFIDENCE)
+                .unwrap_or(false)
+    }
+}
+
+impl LocalWhisper {
+    /// Share one resident CPU-only server between microphone and subtitle lanes.
+    /// The model is loaded once, not once per spoken phrase.
+    pub async fn shared() -> Result<Arc<Self>> {
+        let _guard = START_LOCK.get_or_init(|| AsyncMutex::new(())).lock().await;
+        let cache = SHARED_SERVER.get_or_init(|| Mutex::new(Weak::new()));
+        if let Some(server) = cache.lock().upgrade() {
+            return Ok(server);
+        }
+
+        let server = Arc::new(Self::start().await?);
+        *cache.lock() = Arc::downgrade(&server);
+        Ok(server)
+    }
+
+    async fn start() -> Result<Self> {
+        let root = data_root()?;
+        fs::create_dir_all(&root).context("Не удалось создать каталог моделей Whisper")?;
+
+        let runtime_dir = root.join("runtime");
+        let runtime_marker = root.join("runtime.complete");
+        if !runtime_marker.is_file()
+            || find_file(&runtime_dir, "whisper-server.exe")?.is_none()
+        {
+            if runtime_dir.exists() {
+                tokio::task::spawn_blocking({
+                    let path = runtime_dir.clone();
+                    move || fs::remove_dir_all(path)
+                })
+                .await??;
+            }
+            let archive = download_verified(
+                RUNTIME_URL,
+                RUNTIME_MAX_BYTES,
+                RUNTIME_SHA256,
+                "Whisper CPU runtime",
+            )
+            .await?;
+            let destination = runtime_dir.clone();
+            tokio::task::spawn_blocking(move || {
+                extract_zip(&archive, &destination, RUNTIME_MAX_UNPACKED)
+            })
+            .await??;
+            fs::write(&runtime_marker, b"ready")?;
+        }
+
+        let server_path = find_file(&runtime_dir, "whisper-server.exe")?
+            .context("В архиве whisper.cpp не найден whisper-server.exe")?;
+        let model_path = root.join(MODEL_NAME);
+        let model_valid = model_path.is_file()
+            && tokio::task::spawn_blocking({
+                let path = model_path.clone();
+                move || file_sha256(&path)
+            })
+            .await??
+            .eq_ignore_ascii_case(MODEL_SHA256);
+        if !model_valid {
+            let bytes = download_verified(
+                MODEL_URL,
+                MODEL_MAX_BYTES,
+                MODEL_SHA256,
+                "Whisper tiny model",
+            )
+            .await?;
+            let destination = model_path.clone();
+            tokio::task::spawn_blocking(move || fs::write(destination, bytes))
+                .await??;
+        }
+
+        let port = {
+            let listener = TcpListener::bind(("127.0.0.1", 0))
+                .context("Не удалось выбрать локальный порт Whisper")?;
+            listener.local_addr()?.port()
+        };
+        let base_url = format!("http://127.0.0.1:{port}");
+        let client = Client::builder()
+            .connect_timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(75))
+            .build()
+            .context("Не удалось создать HTTP-клиент Whisper")?;
+
+        let mut command = Command::new(&server_path);
+        command
+            .arg("-m")
+            .arg(&model_path)
+            .args(["-t", "2", "-l", "auto", "--host", "127.0.0.1", "--port"])
+            .arg(port.to_string())
+            .arg("-ng")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        hide_console(&mut command);
+        let mut child = ChildGuard(Some(
+            command
+                .spawn()
+                .with_context(|| format!("Не удалось запустить {}", server_path.display()))?,
+        ));
+
+        let started = Instant::now();
+        let mut ready = false;
+        while started.elapsed() < SERVER_START_TIMEOUT {
+            if let Some(status) = child
+                .0
+                .as_mut()
+                .context("Whisper-процесс потерян")?
+                .try_wait()
+                .context("Не удалось проверить whisper-server")?
+            {
+                bail!("whisper-server завершился при запуске (код: {status})");
+            }
+            if let Ok(response) = client.get(format!("{base_url}/health")).send().await
+                && response.status().is_success()
+            {
+                ready = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+
+        if !ready {
+            bail!("Whisper не загрузил модель за 90 секунд");
+        }
+
+        let child = child.0.take().context("Whisper-процесс потерян после запуска")?;
+        Ok(Self {
+            child: Mutex::new(child),
+            client,
+            base_url,
+            inference_lock: AsyncMutex::new(()),
+        })
+    }
+
+    pub async fn transcribe(&self, wav: Vec<u8>) -> Result<Transcription> {
+        let _guard = self.inference_lock.lock().await;
+        ensure!(!wav.is_empty(), "Для Whisper не получено аудио");
+
+        let file = multipart::Part::bytes(wav)
+            .file_name("utterance.wav")
+            .mime_str("audio/wav")?;
+        let form = multipart::Form::new()
+            .part("file", file)
+            .text("language", "auto")
+            .text("response_format", "verbose_json")
+            .text("no_timestamps", "true");
+
+        let response = self
+            .client
+            .post(format!("{}/inference", self.base_url))
+            .multipart(form)
+            .send()
+            .await
+            .context("Локальный запрос Whisper не выполнен")?;
+        let status = response.status();
+        let body = response.bytes().await?;
+        ensure!(
+            status.is_success(),
+            "Whisper HTTP {status}: {}",
+            String::from_utf8_lossy(&body).chars().take(220).collect::<String>()
+        );
+        let value: Value =
+            serde_json::from_slice(&body).context("Whisper вернул некорректный JSON")?;
+        parse_transcription(&value)
+    }
+}
+
+impl Drop for LocalWhisper {
+    fn drop(&mut self) {
+        let mut child = self.child.lock();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+fn parse_transcription(value: &Value) -> Result<Transcription> {
+    let text = value["text"].as_str().unwrap_or("").trim().to_owned();
+    let best = value["language_probabilities"]
+        .as_object()
+        .and_then(|probabilities| {
+            probabilities
+                .iter()
+                .filter_map(|(language, score)| {
+                    score
+                        .as_f64()
+                        .filter(|score| score.is_finite())
+                        .map(|score| (language.to_owned(), score))
+                })
+                .max_by(|left, right| left.1.total_cmp(&right.1))
+        });
+
+    let language = best
+        .as_ref()
+        .map(|(language, _)| normalize_language(language))
+        .filter(|language| !language.is_empty())
+        .or_else(|| {
+            ["detected_language", "language"]
+                .iter()
+                .find_map(|key| value[*key].as_str().map(normalize_language))
+                .filter(|language| !language.is_empty())
+        })
+        .unwrap_or_else(|| "auto".into());
+
+    let confidence = best
+        .as_ref()
+        .map(|(_, score)| *score)
+        .or_else(|| {
+            value["detected_language_probability"]
+                .as_f64()
+                .filter(|probability| probability.is_finite())
+        });
+
+    Ok(Transcription {
+        text,
+        language,
+        confidence,
+    })
+}
+
+fn normalize_language(language: &str) -> String {
+    let normalized = language.trim().to_ascii_lowercase();
+    let base = normalized.split(['-', '_']).next().unwrap_or("");
+    match base {
+        "russian" => "ru".into(),
+        "english" => "en".into(),
+        "german" => "de".into(),
+        "french" => "fr".into(),
+        "spanish" => "es".into(),
+        "dutch" => "nl".into(),
+        "japanese" => "ja".into(),
+        "korean" => "ko".into(),
+        "chinese" => "zh".into(),
+        "portuguese" => "pt".into(),
+        "ukrainian" => "uk".into(),
+        "polish" => "pl".into(),
+        "italian" => "it".into(),
+        "turkish" => "tr".into(),
+        "arabic" => "ar".into(),
+        "hindi" => "hi".into(),
+        "swedish" => "sv".into(),
+        "danish" => "da".into(),
+        "norwegian" => "no".into(),
+        "finnish" => "fi".into(),
+        "czech" => "cs".into(),
+        "greek" => "el".into(),
+        "hebrew" => "he".into(),
+        "indonesian" => "id".into(),
+        "vietnamese" => "vi".into(),
+        "thai" => "th".into(),
+        "persian" => "fa".into(),
+        "hungarian" => "hu".into(),
+        "romanian" => "ro".into(),
+        "bulgarian" => "bg".into(),
+        "serbian" => "sr".into(),
+        "croatian" => "hr".into(),
+        "catalan" => "ca".into(),
+        "afrikaans" => "af".into(),
+        "belarusian" => "be".into(),
+        "estonian" => "et".into(),
+        "latvian" => "lv".into(),
+        "lithuanian" => "lt".into(),
+        "slovak" => "sk".into(),
+        "slovenian" => "sl".into(),
+        "tagalog" | "filipino" => "tl".into(),
+        "yiddish" => "yi".into(),
+        code if (2..=3).contains(&code.len())
+            && code.chars().all(|character| character.is_ascii_alphabetic()) =>
+        {
+            code.into()
+        }
+        _ => String::new(),
+    }
+}
+
+async fn download_verified(
+    url: &str,
+    max_bytes: usize,
+    expected_sha256: &str,
+    label: &str,
+) -> Result<Vec<u8>> {
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(300))
+        .build()?;
+    let response = client.get(url).send().await?.error_for_status()?;
+    if let Some(size) = response.content_length() {
+        ensure!(size <= max_bytes as u64, "{label}: файл превышает допустимый размер");
+    }
+    let bytes = response.bytes().await?;
+    ensure!(
+        !bytes.is_empty() && bytes.len() <= max_bytes,
+        "{label}: файл пуст или превышает допустимый размер"
+    );
+    let actual = format!("{:x}", Sha256::digest(&bytes));
+    ensure!(
+        actual.eq_ignore_ascii_case(expected_sha256),
+        "{label}: контрольная сумма SHA-256 не совпадает"
+    );
+    Ok(bytes.to_vec())
+}
+
+fn data_root() -> Result<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .context("Windows не предоставил LOCALAPPDATA")?;
+    Ok(base.join("vrclt").join("models").join("whisper"))
+}
+
+fn file_sha256(path: &Path) -> Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn extract_zip(bytes: &[u8], destination: &Path, max_unpacked: u64) -> Result<()> {
+    fs::create_dir_all(destination)?;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+    let mut remaining = max_unpacked;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        let relative = entry
+            .enclosed_name()
+            .context("В архиве Whisper найден небезопасный путь")?;
+        if entry.is_symlink() {
+            continue;
+        }
+        let path = destination.join(relative);
+        if entry.is_dir() {
+            fs::create_dir_all(&path)?;
+            continue;
+        }
+        ensure!(
+            entry.size() <= remaining,
+            "Распакованный архив Whisper превышает допустимый размер"
+        );
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut file = fs::File::create(path)?;
+        let written = std::io::copy(&mut entry.by_ref().take(remaining + 1), &mut file)?;
+        ensure!(
+            written <= remaining,
+            "Распакованный архив Whisper превышает допустимый размер"
+        );
+        remaining -= written;
+    }
+    Ok(())
+}
+
+fn find_file(root: &Path, name: &str) -> Result<Option<PathBuf>> {
+    if !root.exists() {
+        return Ok(None);
+    }
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_file() && entry.file_name().to_string_lossy().eq_ignore_ascii_case(name) {
+            return Ok(Some(path));
+        }
+        if path.is_dir()
+            && let Some(found) = find_file(&path, name)?
+        {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(windows)]
+fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(0x0800_0000);
+}
+
+#[cfg(not(windows))]
+fn hide_console(_command: &mut Command) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_russian_language_probability_and_punctuation() {
+        let value = serde_json::json!({
+            "text": "Привет! Ты уже идёшь?",
+            "detected_language": "russian",
+            "detected_language_probability": 0.91,
+            "language_probabilities": {"ru": 0.91, "en": 0.02}
+        });
+        let result = parse_transcription(&value).unwrap();
+        assert_eq!(result.text, "Привет! Ты уже идёшь?");
+        assert_eq!(result.language, "ru");
+        assert!(result.is_confident_russian());
+    }
+
+    #[test]
+    fn rejects_missing_language_confidence() {
+        let uncertain = parse_transcription(&serde_json::json!({
+            "text": "Добрый день.",
+            "language": "Russian"
+        })).unwrap();
+        assert!(!uncertain.is_confident_russian());
+    }
+
+    #[test]
+    fn rejects_english_and_uncertain_microphone_audio() {
+        let english = parse_transcription(&serde_json::json!({
+            "text": "Hello, how are you?",
+            "detected_language_probability": 0.95,
+            "language_probabilities": {"en": 0.95, "ru": 0.01}
+        })).unwrap();
+        assert!(!english.is_confident_russian());
+
+        let uncertain = parse_transcription(&serde_json::json!({
+            "text": "Да.",
+            "detected_language_probability": 0.31,
+            "language_probabilities": {"ru": 0.31, "en": 0.29}
+        })).unwrap();
+        assert!(!uncertain.is_confident_russian());
+    }
+}

@@ -144,10 +144,21 @@ impl Config {
                 translation.remove("mymemory_email");
             }
         }
-        // Enforce the fixed language direction even for already migrated v4 configs.
-        cfg.data["outbound"]["source_language"] = "ru".into();
+        // Keep only supported recognizers when loading older or hand-edited configs.
+        if !["voicekit", "vosk", "whisper"].contains(&cfg.s("/stt/provider")) {
+            cfg.data["stt"]["provider"] = "voicekit".into();
+        }
+        // Whisper and Voice Kit detect the microphone language from the audio.
+        // Vosk remains a fixed-language legacy option, guarded by Whisper for the mic.
+        cfg.data["outbound"]["source_language"] = if cfg.s("/stt/provider") == "vosk" {
+            "ru"
+        } else {
+            "auto"
+        }.into();
         cfg.data["inbound"]["target_language"] = "ru".into();
-        if cfg.s("/stt/provider") == "vosk" || cfg.s("/translation/provider") == "argos" {
+        if cfg.s("/stt/provider") == "vosk"
+            || (cfg.s("/translation/provider") == "argos" && cfg.s("/stt/provider") != "whisper")
+        {
             cfg.data["inbound"]["source_language"] = "en".into();
         } else {
             cfg.data["inbound"]["source_language"] = "auto".into();
@@ -173,7 +184,7 @@ impl Config {
         if let Some(root) = cfg.data.as_object_mut() {
             root.remove("gigachat");
         }
-        cfg.data["config_version"] = 8.into();
+        cfg.data["config_version"] = 9.into();
         if let Some(lines) = cfg.data["outbound"]["glossary"].as_array() {
             let terms = lines
                 .iter()
@@ -323,7 +334,7 @@ mod tests {
         cfg.save(&path).unwrap();
         let saved = Config::load(&path).unwrap();
         assert_eq!(saved.data["future"]["values"][1], 2);
-        assert_eq!(saved.data["config_version"].as_u64(), Some(8));
+        assert_eq!(saved.data["config_version"].as_u64(), Some(9));
     }
 
     #[test]
@@ -340,7 +351,7 @@ mod tests {
         assert_eq!(cfg.s("/translation/provider"), "google");
         assert!(cfg.data.get("gigachat").is_none());
         assert!(cfg.key("gigachat").is_empty());
-        assert_eq!(cfg.data["config_version"].as_u64(), Some(7));
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(9));
     }
 
     #[test]
@@ -356,7 +367,7 @@ mod tests {
 
             let cfg = Config::load(&path).unwrap();
             assert_eq!(cfg.s("/translation/provider"), "google");
-            assert_eq!(cfg.data["config_version"].as_u64(), Some(7));
+            assert_eq!(cfg.data["config_version"].as_u64(), Some(9));
         }
     }
 
@@ -373,6 +384,23 @@ mod tests {
         assert_eq!(cfg.s("/stt/provider"), "vosk");
         assert_eq!(cfg.s("/translation/provider"), "argos");
         assert_eq!(cfg.s("/tts/provider"), "rhvoice");
+    }
+
+    #[test]
+    fn migrates_whisper_and_automatic_microphone_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.yml");
+        fs::write(
+            &path,
+            "config_version: 8\nstt:\n  provider: whisper\noutbound:\n  source_language: ru\ninbound:\n  source_language: en\n",
+        )
+        .unwrap();
+
+        let cfg = Config::load(&path).unwrap();
+        assert_eq!(cfg.s("/stt/provider"), "whisper");
+        assert_eq!(cfg.s("/outbound/source_language"), "auto");
+        assert_eq!(cfg.s("/inbound/source_language"), "auto");
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(9));
     }
 
     #[test]

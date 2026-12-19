@@ -301,7 +301,7 @@ impl Studio {
         };
         let any_engine = cfg.translation_active(false) || cfg.translation_active(true);
         let needs_voicekit = any_engine && (
-            cfg.s("/stt/provider") != "vosk"
+            cfg.s("/stt/provider") == "voicekit"
                 || (!cfg.b("/outbound/text_only") && cfg.b("/outbound/voice_output") && cfg.s("/tts/provider") == "voicekit")
                 || (cfg.b("/inbound/play_audio") && cfg.s("/tts/provider") == "voicekit")
         );
