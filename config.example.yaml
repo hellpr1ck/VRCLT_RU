@@ -17,7 +17,7 @@ tts:
   piper_language: en_US        # chosen language from the installed Piper voice catalog
   piper_voice: en_US-lessac-medium
   piper_speaker: 0
-  kokoro_language: en-US       # en-US | en-GB (published Kokoro ONNX voices)
+  kokoro_language: en-US       # en-US | en-GB | es | fr | hi | it | ja | pt-BR | zh
   kokoro_voice: af_heart
 
 app:
