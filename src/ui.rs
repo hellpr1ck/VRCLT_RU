@@ -50,7 +50,7 @@ pub struct Studio {
     echo: Arc<Mutex<Option<Instant>>>,
     provider_override: Arc<Mutex<Option<String>>>,
     whisper_install_rx: Option<Receiver<std::result::Result<(), String>>>,
-    whisper_installed: bool,
+    whisper_install_backend: Option<crate::audio::local_whisper::Backend>,
     whisper_status: String,
     events: Receiver<Action>,
     tx: Sender<Action>,
@@ -198,7 +198,7 @@ impl Studio {
             echo: Arc::default(),
             provider_override: Arc::new(Mutex::new(None)),
             whisper_install_rx: None,
-            whisper_installed: crate::audio::local_whisper::LocalWhisper::is_installed().unwrap_or(false),
+            whisper_install_backend: None,
             whisper_status: String::new(),
             events,
             tx,
@@ -346,7 +346,9 @@ impl Studio {
         }
         if (c.translation_active(false) || c.translation_active(true))
             && c.s("/stt/provider") == "whisper"
-            && !crate::audio::local_whisper::LocalWhisper::is_installed().unwrap_or(false)
+            && !crate::audio::local_whisper::LocalWhisper::is_installed(
+                crate::audio::local_whisper::Backend::from_setting(c.s("/stt/whisper_backend")),
+            ).unwrap_or(false)
         {
             return Err((1, "Whisper не установлен. Открой «Сервисы» и нажми «Установить Whisper».".into()));
         }
@@ -895,49 +897,85 @@ impl Studio {
         });
     }
     fn whisper_model_controls(&mut self, ui: &mut Ui, ctx: &Context) {
-        ui.add_space(8.);
-        ui.separator();
-        ui.label(bold("Локальная модель Whisper tiny", 15.));
-        if self.whisper_install_rx.is_some() {
-            ui.label("Установка Whisper... Не закрывай программу до завершения.");
-            ctx.request_repaint_after(Duration::from_millis(250));
-        } else if self.whisper_installed {
-            ui.colored_label(MINT, "Whisper установлен и готов к работе.");
-            if ui.add_enabled(!self.running, Button::new("Удалить Whisper")).clicked() {
-                match crate::audio::local_whisper::LocalWhisper::uninstall() {
-                    Ok(()) => {
-                        self.whisper_installed = false;
-                        self.whisper_status = "Whisper удалён.".into();
+        use crate::audio::local_whisper::{Backend, LocalWhisper};
+
+        let mut selected = self.draft.s("/stt/whisper_backend").to_owned();
+        ui.horizontal(|ui| {
+            ui.label("Движок");
+            ComboBox::from_id_salt("whisper-backend")
+                .selected_text(if selected == "cuda" { "NVIDIA CUDA" } else { "CPU" })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut selected, "cpu".into(), "CPU");
+                    ui.selectable_value(&mut selected, "cuda".into(), "NVIDIA CUDA");
+                });
+        });
+        self.draft.data["stt"]["whisper_backend"] = selected.clone().into();
+
+        let cpu_installed = LocalWhisper::is_installed(Backend::Cpu).unwrap_or(false);
+        let cuda_installed = LocalWhisper::is_installed(Backend::Cuda).unwrap_or(false);
+        let model_installed = LocalWhisper::is_model_installed().unwrap_or(false);
+        let busy = self.running || self.whisper_install_rx.is_some();
+
+        ui.horizontal(|ui| {
+            ui.label(if cpu_installed { "CPU: установлен" } else { "CPU: не установлен" });
+            if ui.add_enabled(!busy, Button::new(if cpu_installed { "Удалить CPU" } else { "Установить CPU" })).clicked() {
+                if cpu_installed {
+                    match LocalWhisper::uninstall_backend(Backend::Cpu) {
+                        Ok(()) => self.whisper_status = "CPU-движок удалён.".into(),
+                        Err(error) => self.whisper_status = format!("Ошибка: {error:#}"),
                     }
-                    Err(error) => {
-                        self.whisper_status = format!("Ошибка удаления Whisper: {error:#}");
-                    }
+                } else {
+                    self.begin_whisper_install(Backend::Cpu);
                 }
             }
-        } else if ui.add_enabled(!self.running, Button::new("Установить Whisper")).clicked() {
-            let (tx, rx) = mpsc::channel::<std::result::Result<(), String>>();
-            self.whisper_install_rx = Some(rx);
-            self.whisper_status = "Подготовка загрузки Whisper tiny...".into();
-            self.rt.spawn(async move {
-                let result = crate::audio::local_whisper::LocalWhisper::install()
-                    .await
-                    .map_err(|error| format!("{error:#}"));
-                let _ = tx.send(result);
-            });
+        });
+        ui.horizontal(|ui| {
+            ui.label(if cuda_installed { "CUDA: установлена" } else { "CUDA: не установлена" });
+            if ui.add_enabled(!busy, Button::new(if cuda_installed { "Удалить CUDA" } else { "Установить CUDA · 702 МБ" })).clicked() {
+                if cuda_installed {
+                    match LocalWhisper::uninstall_backend(Backend::Cuda) {
+                        Ok(()) => self.whisper_status = "CUDA-движок удалён.".into(),
+                        Err(error) => self.whisper_status = format!("Ошибка: {error:#}"),
+                    }
+                } else {
+                    self.begin_whisper_install(Backend::Cuda);
+                }
+            }
+        });
+        if model_installed && ui.add_enabled(!busy, Button::new("Удалить все файлы Whisper")).clicked() {
+            match LocalWhisper::uninstall() {
+                Ok(()) => self.whisper_status = "Whisper удалён.".into(),
+                Err(error) => self.whisper_status = format!("Ошибка: {error:#}"),
+            }
         }
-        if self.running {
-            hint(ui, "Чтобы установить или удалить локальную модель, сначала останови перевод.");
+        if let Some(backend) = self.whisper_install_backend {
+            ui.label(match backend {
+                Backend::Cpu => "Установка Whisper CPU...",
+                Backend::Cuda => "Установка Whisper CUDA...",
+            });
+            ctx.request_repaint_after(Duration::from_millis(250));
         }
         if !self.whisper_status.is_empty() {
-            let color = if self.whisper_status.starts_with("Ошибка") {
-                ALERT
-            } else {
-                MUTE
-            };
-            ui.colored_label(color, &self.whisper_status);
+            ui.colored_label(
+                if self.whisper_status.starts_with("Ошибка") { ALERT } else { MUTE },
+                &self.whisper_status,
+            );
         }
-        hint(ui, "Файлы хранятся рядом с VRCLT.exe в data\\models\\whisper. Модель около 78 МБ, CPU runtime около 9 МБ. Установка выполняется только по этой кнопке.");
     }
+
+    fn begin_whisper_install(&mut self, backend: crate::audio::local_whisper::Backend) {
+        let (tx, rx) = mpsc::channel::<std::result::Result<(), String>>();
+        self.whisper_install_rx = Some(rx);
+        self.whisper_install_backend = Some(backend);
+        self.whisper_status.clear();
+        self.rt.spawn(async move {
+            let result = crate::audio::local_whisper::LocalWhisper::install(backend)
+                .await
+                .map_err(|error| format!("{error:#}"));
+            let _ = tx.send(result);
+        });
+    }
+
     fn engine_form(&mut self, ui: &mut Ui, ctx: &Context) {
         let mut stt = self.draft.s("/stt/provider").to_owned();
         ui.horizontal(|ui| {
@@ -1739,17 +1777,11 @@ impl eframe::App for Studio {
         });
         if let Some(result) = install_result {
             self.whisper_install_rx = None;
-            match result {
-                Ok(()) => {
-                    self.whisper_installed = true;
-                    self.whisper_status = "Whisper установлен. Теперь можно запускать локальный перевод.".into();
-                }
-                Err(error) => {
-                    self.whisper_installed =
-                        crate::audio::local_whisper::LocalWhisper::is_installed().unwrap_or(false);
-                    self.whisper_status = format!("Ошибка установки Whisper: {error}");
-                }
-            }
+            self.whisper_install_backend = None;
+            self.whisper_status = match result {
+                Ok(()) => "Whisper установлен.".into(),
+                Err(error) => format!("Ошибка установки: {error}"),
+            };
         }
         if self.whisper_install_rx.is_some() {
             ctx.request_repaint_after(Duration::from_millis(250));
