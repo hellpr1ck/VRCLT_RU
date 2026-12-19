@@ -15,13 +15,13 @@ use std::{
 };
 
 const KOKORO_MODEL_URL: &str =
-    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.int8.onnx";
+    "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx";
 const KOKORO_MODEL_SHA256: &str =
-    "ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c";
-const KOKORO_MODEL_FILE: &str = "kokoro-v1.0.int8.onnx";
-const KOKORO_MODEL_MAX: usize = 130 * 1024 * 1024;
+    "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478";
+const KOKORO_MODEL_FILE: &str = "model_quantized.onnx";
+const KOKORO_MODEL_MAX: usize = 100 * 1024 * 1024;
 const KOKORO_PACKAGE_VERSION: &str = "0.6.1";
-const KOKORO_VOICE_MAX: usize = 4 * 1024 * 1024;
+const KOKORO_VOICE_MAX: usize = 600 * 1024;
 const PIPER_CATALOG_URL: &str =
     "https://huggingface.co/rhasspy/piper-voices/resolve/main/voices.json?download=true";
 const PIPER_PACKAGE_VERSION: &str = "1.9.2";
@@ -50,7 +50,6 @@ impl PiperVoiceInfo {
 }
 
 #[derive(Clone, Debug)]
-pub struct KokoroVoiceInfo {
     pub id: &'static str,
     pub language_code: &'static str,
     pub language_name: &'static str,
@@ -86,32 +85,6 @@ pub const KOKORO_VOICES: &[KokoroVoiceInfo] = &[
     KokoroVoiceInfo { id: "bm_fable", language_code: "en-GB", language_name: "English (UK)", voice_name: "Fable" },
     KokoroVoiceInfo { id: "bm_george", language_code: "en-GB", language_name: "English (UK)", voice_name: "George" },
     KokoroVoiceInfo { id: "bm_lewis", language_code: "en-GB", language_name: "English (UK)", voice_name: "Lewis" },
-    KokoroVoiceInfo { id: "ef_dora", language_code: "es", language_name: "Spanish", voice_name: "Dora" },
-    KokoroVoiceInfo { id: "em_alex", language_code: "es", language_name: "Spanish", voice_name: "Alex" },
-    KokoroVoiceInfo { id: "em_santa", language_code: "es", language_name: "Spanish", voice_name: "Santa" },
-    KokoroVoiceInfo { id: "ff_siwis", language_code: "fr", language_name: "French", voice_name: "Siwis" },
-    KokoroVoiceInfo { id: "hf_alpha", language_code: "hi", language_name: "Hindi", voice_name: "Alpha" },
-    KokoroVoiceInfo { id: "hf_beta", language_code: "hi", language_name: "Hindi", voice_name: "Beta" },
-    KokoroVoiceInfo { id: "hm_omega", language_code: "hi", language_name: "Hindi", voice_name: "Omega" },
-    KokoroVoiceInfo { id: "hm_psi", language_code: "hi", language_name: "Hindi", voice_name: "Psi" },
-    KokoroVoiceInfo { id: "if_sara", language_code: "it", language_name: "Italian", voice_name: "Sara" },
-    KokoroVoiceInfo { id: "im_nicola", language_code: "it", language_name: "Italian", voice_name: "Nicola" },
-    KokoroVoiceInfo { id: "jf_alpha", language_code: "ja", language_name: "Japanese", voice_name: "Alpha" },
-    KokoroVoiceInfo { id: "jf_gongitsune", language_code: "ja", language_name: "Japanese", voice_name: "Gongitsune" },
-    KokoroVoiceInfo { id: "jf_nezumi", language_code: "ja", language_name: "Japanese", voice_name: "Nezumi" },
-    KokoroVoiceInfo { id: "jf_tebukuro", language_code: "ja", language_name: "Japanese", voice_name: "Tebukuro" },
-    KokoroVoiceInfo { id: "jm_kumo", language_code: "ja", language_name: "Japanese", voice_name: "Kumo" },
-    KokoroVoiceInfo { id: "pf_dora", language_code: "pt-BR", language_name: "Português (Brasil)", voice_name: "Dora" },
-    KokoroVoiceInfo { id: "pm_alex", language_code: "pt-BR", language_name: "Português (Brasil)", voice_name: "Alex" },
-    KokoroVoiceInfo { id: "pm_santa", language_code: "pt-BR", language_name: "Português (Brasil)", voice_name: "Santa" },
-    KokoroVoiceInfo { id: "zf_xiaobei", language_code: "zh", language_name: "Chinese", voice_name: "Xiaobei" },
-    KokoroVoiceInfo { id: "zf_xiaoni", language_code: "zh", language_name: "Chinese", voice_name: "Xiaoni" },
-    KokoroVoiceInfo { id: "zf_xiaoxiao", language_code: "zh", language_name: "Chinese", voice_name: "Xiaoxiao" },
-    KokoroVoiceInfo { id: "zf_xiaoyi", language_code: "zh", language_name: "Chinese", voice_name: "Xiaoyi" },
-    KokoroVoiceInfo { id: "zm_yunjian", language_code: "zh", language_name: "Chinese", voice_name: "Yunjian" },
-    KokoroVoiceInfo { id: "zm_yunxi", language_code: "zh", language_name: "Chinese", voice_name: "Yunxi" },
-    KokoroVoiceInfo { id: "zm_yunxia", language_code: "zh", language_name: "Chinese", voice_name: "Yunxia" },
-    KokoroVoiceInfo { id: "zm_yunyang", language_code: "zh", language_name: "Chinese", voice_name: "Yunyang" },
 ];
 
 pub fn kokoro_languages() -> Vec<(&'static str, &'static str)> {
@@ -127,8 +100,9 @@ pub fn kokoro_voice_installed(voice: &str) -> bool {
     let voice_path = root.join("kokoro").join(format!("{voice}.bin"));
     let model_path = root.join("kokoro").join(KOKORO_MODEL_FILE);
     voice_path.is_file()
+        && fs::metadata(&voice_path).map(|m| m.len() == 522_240).unwrap_or(false)
         && model_path.is_file()
-        && fs::metadata(model_path).map(|m| m.len() > 80 * 1024 * 1024).unwrap_or(false)
+        && fs::metadata(model_path).map(|m| m.len() == 92_361_116).unwrap_or(false)
 }
 
 pub async fn install_kokoro_voice(
@@ -158,7 +132,7 @@ pub async fn install_kokoro_voice(
         ).await?;
     }
     let voice_path = root.join(format!("{}.bin", info.id));
-    if !voice_path.is_file() || fs::metadata(&voice_path)?.len() < 16 * 1024 {
+    if !voice_path.is_file() || fs::metadata(&voice_path)?.len() != 522_240 {
         let url = format!(
             "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/{}.bin",
             info.id
