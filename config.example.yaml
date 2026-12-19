@@ -1,5 +1,5 @@
 # VRCLT settings. User keys stay in %LOCALAPPDATA%\\vrclt\\config.yaml.
-config_version: 11
+config_version: 12
 
 stt:
   provider: voicekit          # voicekit (cloud) | whisper (offline multilingual, punctuation)
@@ -13,7 +13,12 @@ translation:
   provider: google          # google | mymemory | libretranslate | argos
 
 tts:
-  provider: rhvoice           # rhvoice (offline Windows SAPI) | voicekit
+  provider: piper              # piper | kokoro (local) | voicekit (cloud)
+  piper_language: en_US        # chosen language from the installed Piper voice catalog
+  piper_voice: en_US-lessac-medium
+  piper_speaker: 0
+  kokoro_language: en-US       # en-US | en-GB | es | fr | hi | it | ja | pt-BR | zh
+  kokoro_voice: af_heart
 
 app:
   mode: vrchat                 # vrchat | discord | custom; override with: VRCLT.exe run --app vrchat
