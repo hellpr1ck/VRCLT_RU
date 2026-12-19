@@ -1567,6 +1567,34 @@ mod tests {
     }
 
     #[test]
+    fn removing_kokoro_voice_removes_voice_file_and_cached_archive() {
+        let temp = tempfile::tempdir().unwrap();
+        let voice = temp.path().join("af_heart.bin");
+        let packed = temp.path().join("af_heart.npz");
+        fs::write(&voice, b"voice").unwrap();
+        fs::write(&packed, b"cache").unwrap();
+
+        remove_kokoro_voice_files(temp.path(), "af_heart").unwrap();
+
+        assert!(!voice.exists());
+        assert!(!packed.exists());
+    }
+
+    #[test]
+    fn removing_piper_voice_removes_model_and_config() {
+        let temp = tempfile::tempdir().unwrap();
+        let model = temp.path().join("en_US-example-medium.onnx");
+        let config = temp.path().join("en_US-example-medium.onnx.json");
+        fs::write(&model, b"model").unwrap();
+        fs::write(&config, b"{}").unwrap();
+
+        remove_piper_voice_files(temp.path(), "en_US-example-medium").unwrap();
+
+        assert!(!model.exists());
+        assert!(!config.exists());
+    }
+
+    #[test]
     fn piper_catalog_rejects_unsafe_voice_ids() {
         let catalog = serde_json::json!({
             "../en_US-unsafe": {
