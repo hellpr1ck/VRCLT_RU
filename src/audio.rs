@@ -51,6 +51,13 @@ pub fn rms(samples: &[i16]) -> f32 {
     let sum: i64 = samples.iter().map(|&n| i64::from(n) * i64::from(n)).sum();
     (sum as f32 / samples.len().max(1) as f32).sqrt()
 }
+
+/// Keep a rolling PCM window so VAD or startup warm-up cannot trim the first syllable.
+fn append_preroll(preroll: &mut VecDeque<u8>, samples: &[u8], max_bytes: usize) {
+    preroll.extend(samples);
+    let excess = preroll.len().saturating_sub(max_bytes);
+    preroll.drain(..excess);
+}
 // Windowed-sinc decimation. Preserve the filter tail across WASAPI packets.
 struct Decimator {
     kernel: [f32; TAPS],
@@ -483,6 +490,8 @@ pub(crate) fn frame_processor<'a>(
     let mut vad_filter = Decimator::new(16000);
     let mut vad_frame = [0; 256];
     let mut preroll = VecDeque::<u8>::new();
+    let mut startup_preroll = VecDeque::<u8>::new();
+    let preroll_limit = lane.rate * 4 / 5; // 400 ms of mono s16 PCM.
     let mut encoded = Vec::with_capacity(filtered.len() * 2);
     let threshold = cfg.n("/audio/voice_rms_threshold", 90.).max(1.) as f32;
     let vad_threshold = if lane.inbound {
@@ -534,20 +543,29 @@ pub(crate) fn frame_processor<'a>(
             };
             let echo_blocked = !lane.inbound
                 && echo.lock().is_some_and(|at| now.saturating_duration_since(at) < hold);
+            filter.process(frame, &mut filtered);
+            encoded.clear();
+            for sample in &filtered {
+                encoded.extend_from_slice(&sample.to_le_bytes());
+            }
+
             if detected && !echo_blocked {
                 startup_buffering = true;
                 startup_last_voice = now;
-            }
-            if startup_buffering && now.saturating_duration_since(startup_last_voice) <= Duration::from_secs(1) {
-                filter.process(frame, &mut filtered);
-                encoded.clear();
-                for sample in &filtered {
-                    encoded.extend_from_slice(&sample.to_le_bytes());
+                if !startup_preroll.is_empty() {
+                    lane.input.push(startup_preroll.make_contiguous());
+                    startup_preroll.clear();
                 }
+                lane.input.push(&encoded);
+                lane.wake.notify_one();
+            } else if startup_buffering
+                && now.saturating_duration_since(startup_last_voice) <= Duration::from_secs(1)
+            {
                 lane.input.push(&encoded);
                 lane.wake.notify_one();
             } else {
                 startup_buffering = false;
+                append_preroll(&mut startup_preroll, &encoded, preroll_limit);
             }
             return Ok(());
         }
@@ -641,9 +659,7 @@ pub(crate) fn frame_processor<'a>(
                 lane.wake.notify_one();
             }
         } else if !source_only {
-            preroll.extend(&encoded);
-            let excess = preroll.len().saturating_sub(lane.rate * 2 / 5);
-            preroll.drain(..excess);
+            append_preroll(&mut preroll, &encoded, preroll_limit);
         }
         Ok(())
     })
@@ -652,6 +668,14 @@ pub(crate) fn frame_processor<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn startup_preroll_keeps_audio_before_the_first_detected_frame() {
+        let mut preroll = VecDeque::new();
+        append_preroll(&mut preroll, &[1, 2, 3, 4], 6);
+        append_preroll(&mut preroll, &[5, 6, 7, 8], 6);
+        assert_eq!(preroll.iter().copied().collect::<Vec<_>>(), [3, 4, 5, 6, 7, 8]);
+    }
+
     #[test]
     fn translated_and_monitor_blocks_share_live_volume_and_raw_audio_stays_at_unity() {
         let lane = Lane::new(false, 16000, true, Default::default(), None);
