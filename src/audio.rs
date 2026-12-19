@@ -17,6 +17,8 @@ use wasapi::*;
 pub mod mic_search;
 pub mod voice_sample;
 pub mod local_whisper;
+pub mod install;
+pub mod local_tts;
 mod source_gate;
 mod speech;
 
