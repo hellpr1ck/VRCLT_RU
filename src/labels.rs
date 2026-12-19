@@ -301,6 +301,7 @@ fn russian<'a>(en: &'a str) -> Option<&'a str> {
         "Maksim" => "Максим",
         "Pavel" => "Павел",
         "Anna" => "Анна",
+        "installed" => "установлено",
         "Error" => "Ошибка",
         "Installation failed for" => "Не удалось установить",
         "Preparing Kokoro" => "Подготовка Kokoro",
