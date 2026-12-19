@@ -87,7 +87,6 @@ fn russian<'a>(en: &'a str) -> Option<&'a str> {
         "Configured" => "Настроено",
         "Connected" => "Подключено",
         "Connecting" => "Подключение",
-        "Settings" => "Параметры",
         "Services" => "Сервисы",
         "Console" => "Консоль",
         "Console font" => "Шрифт консоли",
