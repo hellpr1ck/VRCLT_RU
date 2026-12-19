@@ -145,7 +145,6 @@ fn russian<'a>(en: &'a str) -> Option<&'a str> {
         "On" => "Вкл.",
         "Open connection settings" => "Открыть настройки подключений",
         "Open VRCLT" => "Открыть VRCLT",
-        "Start translation" => "Начать перевод",
         "Stop translation" => "Остановить перевод",
         "Open sound settings" => "Открыть настройки звука",
         "Opening device" => "Открытие устройства",
