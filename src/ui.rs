@@ -342,6 +342,12 @@ impl Studio {
                 .into(),
             ));
         }
+        if (c.translation_active(false) || c.translation_active(true))
+            && c.s("/stt/provider") == "whisper"
+            && !crate::audio::local_whisper::LocalWhisper::is_installed().unwrap_or(false)
+        {
+            return Err((1, "Whisper не установлен. Открой «Сервисы» и нажми «Установить Whisper».".into()));
+        }
         let mut voicekit_required = false;
         for inbound in [false, true] {
             if !c.translation_active(inbound) { continue; }
@@ -353,12 +359,12 @@ impl Studio {
             let stt = c.s("/stt/provider");
             voicekit_required |= stt == "voicekit"
                 || (speaks && c.s("/tts/provider") == "voicekit");
-            let fixed_source_required = stt == "vosk"
-                || (inbound && c.s("/translation/provider") == "argos" && stt != "whisper");
+            let fixed_source_required =
+                inbound && c.s("/translation/provider") == "argos" && stt != "whisper";
             if fixed_source_required {
                 let source = c.s(Config::source_path(inbound));
                 if !matches!(source, "ru" | "en") {
-                    return Err((1, "Для Vosk и Argos укажи исходный язык: русский или английский.".into()));
+                    return Err((1, "Для локального Argos укажи исходный язык: русский или английский.".into()));
                 }
             }
             if speaks
@@ -1586,6 +1592,8 @@ impl Studio {
                     || provider_status.starts_with("Переключено")
                     || provider_status.starts_with("Using")
                     || provider_status.starts_with("Switched")
+                    || provider_status.starts_with("Проверка Whisper")
+                    || provider_status.starts_with("Checking Whisper")
                 {
                     MINT
                 } else {
@@ -1713,6 +1721,30 @@ impl Studio {
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         apply_scripts(ctx, Scripts::of(&self.cfg, self.lang));
+        let install_result = self.whisper_install_rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Some(Err("Установщик Whisper завершился без результата.".into()))
+            }
+            Err(mpsc::TryRecvError::Empty) => None,
+        });
+        if let Some(result) = install_result {
+            self.whisper_install_rx = None;
+            match result {
+                Ok(()) => {
+                    self.whisper_installed = true;
+                    self.whisper_status = "Whisper установлен. Теперь можно запускать локальный перевод.".into();
+                }
+                Err(error) => {
+                    self.whisper_installed =
+                        crate::audio::local_whisper::LocalWhisper::is_installed().unwrap_or(false);
+                    self.whisper_status = format!("Ошибка установки Whisper: {error}");
+                }
+            }
+        }
+        if self.whisper_install_rx.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         if !self.exiting {
             self.updates
                 .tick(!self.load_error && self.cfg.b("/ui/auto_update"), ctx);
