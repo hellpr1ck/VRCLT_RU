@@ -961,3 +961,94 @@ fn wav_to_pcm24k(wav: &[u8]) -> Result<Vec<u8>> {
     }
     Ok(output)
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kokoro_catalog_only_exposes_the_published_english_locales() {
+        let locales = kokoro_languages();
+        assert_eq!(locales.len(), 2);
+        assert!(locales.iter().any(|(code, _)| *code == "en-US"));
+        assert!(locales.iter().any(|(code, _)| *code == "en-GB"));
+        assert!(KOKORO_VOICES.iter().all(|voice| {
+            matches!(voice.language_code, "en-US" | "en-GB")
+        }));
+        assert!(!KOKORO_VOICES.is_empty());
+    }
+
+    #[test]
+    fn piper_catalog_filters_russian_and_keeps_language_quality_and_speakers() {
+        let catalog = serde_json::json!({
+            "en_US-example-medium": {
+                "name": "Example",
+                "quality": "medium",
+                "language": {
+                    "code": "en_US",
+                    "name_english": "English",
+                    "country_english": "United States"
+                },
+                "files": {
+                    "en/en_US/example/medium/en_US-example-medium.onnx": {
+                        "size_bytes": 123456
+                    },
+                    "en/en_US/example/medium/en_US-example-medium.onnx.json": {
+                        "size_bytes": 789
+                    }
+                },
+                "speaker_id_map": {
+                    "Second": 1,
+                    "First": 0
+                }
+            },
+            "ru_RU-example-medium": {
+                "name": "Russian Example",
+                "quality": "medium",
+                "language": {
+                    "code": "ru_RU",
+                    "name_english": "Russian",
+                    "country_english": "Russia"
+                },
+                "files": {
+                    "ru/ru_RU/example/medium/ru_RU-example-medium.onnx": {
+                        "size_bytes": 123456
+                    },
+                    "ru/ru_RU/example/medium/ru_RU-example-medium.onnx.json": {
+                        "size_bytes": 789
+                    }
+                }
+            }
+        });
+        let voices = parse_piper_catalog(&serde_json::to_vec(&catalog).unwrap()).unwrap();
+        assert_eq!(voices.len(), 1);
+        let voice = &voices[0];
+        assert_eq!(voice.id, "en_US-example-medium");
+        assert_eq!(voice.language_code, "en_US");
+        assert_eq!(voice.quality, "medium");
+        assert_eq!(voice.model_size, 123456);
+        assert_eq!(voice.config_size, 789);
+        assert_eq!(voice.speakers, vec![(0, "First".into()), (1, "Second".into())]);
+    }
+
+    #[test]
+    fn piper_catalog_rejects_unsafe_voice_ids() {
+        let catalog = serde_json::json!({
+            "../en_US-unsafe": {
+                "name": "Unsafe",
+                "quality": "low",
+                "language": {
+                    "code": "en_US",
+                    "name_english": "English",
+                    "country_english": "United States"
+                },
+                "files": {
+                    "en/en_US/unsafe/low/voice.onnx": {"size_bytes": 123456},
+                    "en/en_US/unsafe/low/voice.onnx.json": {"size_bytes": 789}
+                }
+            }
+        });
+        assert!(parse_piper_catalog(&serde_json::to_vec(&catalog).unwrap()).is_err());
+    }
+}
