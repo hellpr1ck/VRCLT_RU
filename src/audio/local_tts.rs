@@ -536,7 +536,8 @@ impl LocalTts {
             }
             "piper" => {
                 ensure!(valid_voice_id(voice), "Некорректный идентификатор голоса Piper");
-                let target_base = language.trim().to_ascii_lowercase()
+                let normalized_language = language.trim().to_ascii_lowercase();
+                let target_base = normalized_language
                     .split(['-', '_']).next().unwrap_or("");
                 let voice_language = voice.split('-').next().unwrap_or("")
                     .replace('_', "-").to_ascii_lowercase();
