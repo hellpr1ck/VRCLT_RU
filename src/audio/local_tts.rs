@@ -1,5 +1,9 @@
 //! Local Kokoro and Piper speech synthesis with per-voice installers.
-use super::install::{InstallProgress, report_progress};
+use super::install::{
+    InstallProgress, TEMP_DOWNLOAD_PREFIX, cleanup_download_temps,
+    cleanup_removing_files, remove_directory_transactionally,
+    remove_file_transactionally, remove_stale_artifact, report_progress,
+};
 use anyhow::{Context, Result, bail, ensure};
 use parking_lot::Mutex;
 use reqwest::Client;
@@ -559,6 +563,18 @@ pub async fn install_kokoro_voice(
     Ok(())
 }
 
+fn remove_kokoro_voice_files(root: &Path, voice: &str) -> Result<()> {
+    let path = root.join(format!("{voice}.bin"));
+    let packed = root.join(format!("{voice}.npz"));
+    remove_file_transactionally(&path)?;
+    remove_file_transactionally(&packed)?;
+    ensure!(
+        !path.exists() && !packed.exists(),
+        "Голос Kokoro {voice} не удалён полностью"
+    );
+    Ok(())
+}
+
 pub fn remove_kokoro_voice(voice: &str) -> Result<()> {
     ensure!(KOKORO_VOICES.iter().any(|item| item.id == voice), "Неизвестный голос Kokoro");
     ensure!(
@@ -567,14 +583,9 @@ pub fn remove_kokoro_voice(voice: &str) -> Result<()> {
         }),
         "Останови перевод перед удалением активного голоса Kokoro"
     );
-    let path = tts_root()?.join("kokoro").join(format!("{voice}.bin"));
-    if path.exists() {
-        fs::remove_file(&path).context("Не удалось удалить голос Kokoro")?;
-    }
-    let packed = tts_root()?.join("kokoro").join(format!("{voice}.npz"));
-    if packed.exists() {
-        fs::remove_file(packed).context("Не удалось удалить кеш голоса Kokoro")?;
-    }
+    let root = tts_root()?.join("kokoro");
+    remove_kokoro_voice_files(&root, voice)?;
+    ensure!(!kokoro_voice_installed(voice), "Голос Kokoro всё ещё определяется как установленный");
     Ok(())
 }
 
@@ -585,9 +596,36 @@ pub fn uninstall_kokoro() -> Result<()> {
         }),
         "Останови перевод перед удалением Kokoro"
     );
-    let path = tts_root()?.join("kokoro");
-    if path.exists() {
-        fs::remove_dir_all(path).context("Не удалось удалить файлы Kokoro")?;
+    remove_directory_transactionally(&tts_root()?.join("kokoro"))
+}
+
+/// Remove incomplete Python package installs, orphaned downloads, and deletion
+/// tombstones left by an interrupted shutdown.
+pub fn recover_interrupted_installs() -> Result<()> {
+    let root = tts_root()?;
+    for engine in ["kokoro", "piper"] {
+        remove_stale_artifact(&root.join(format!("{engine}.removing")))?;
+        let engine_root = root.join(engine);
+        if !engine_root.exists() {
+            continue;
+        }
+        cleanup_download_temps(&engine_root)?;
+        cleanup_removing_files(&engine_root)?;
+        remove_stale_artifact(&engine_root.join("runtime.installing"))?;
+
+        let runtime = engine_root.join("runtime");
+        let package = if engine == "kokoro" { "kokoro_onnx" } else { "piper_tts" };
+        let runtime_valid = runtime.join(package).is_dir()
+            && runtime.join("onnxruntime").is_dir();
+        if runtime.exists() && !runtime_valid {
+            remove_stale_artifact(&runtime)?;
+        }
+
+        if engine == "piper" {
+            let voices = engine_root.join("voices");
+            cleanup_download_temps(&voices)?;
+            cleanup_removing_files(&voices)?;
+        }
     }
     Ok(())
 }
@@ -605,7 +643,16 @@ pub async fn load_piper_catalog() -> Result<Vec<PiperVoiceInfo>> {
         Ok(response) if response.status().is_success() => {
             let bytes = response.bytes().await?;
             ensure!(!bytes.is_empty(), "Каталог Piper получен пустым");
-            let _ = fs::write(&cache, &bytes);
+            let parent = cache.parent().context("У кеша каталога Piper нет папки")?;
+            let mut temp = tempfile::Builder::new()
+                .prefix(TEMP_DOWNLOAD_PREFIX)
+                .tempfile_in(parent)?;
+            temp.write_all(&bytes)?;
+            temp.as_file().sync_all()?;
+            if cache.exists() {
+                fs::remove_file(&cache)?;
+            }
+            temp.persist(&cache).map_err(|error| error.error)?;
             bytes.to_vec()
         }
         Ok(response) => {
@@ -786,6 +833,18 @@ pub async fn install_piper_voice(
     Ok(())
 }
 
+fn remove_piper_voice_files(root: &Path, voice_id: &str) -> Result<()> {
+    let model = root.join(format!("{voice_id}.onnx"));
+    let config = root.join(format!("{voice_id}.onnx.json"));
+    remove_file_transactionally(&model)?;
+    remove_file_transactionally(&config)?;
+    ensure!(
+        !model.exists() && !config.exists(),
+        "Голос Piper {voice_id} не удалён полностью"
+    );
+    Ok(())
+}
+
 pub fn remove_piper_voice(voice_id: &str) -> Result<()> {
     ensure!(valid_voice_id(voice_id), "Некорректный идентификатор голоса Piper");
     ensure!(
@@ -795,11 +854,8 @@ pub fn remove_piper_voice(voice_id: &str) -> Result<()> {
         "Останови перевод перед удалением активного голоса Piper"
     );
     let root = piper_voice_root()?;
-    for path in [root.join(format!("{voice_id}.onnx")), root.join(format!("{voice_id}.onnx.json"))] {
-        if path.exists() {
-            fs::remove_file(path).context("Не удалось удалить голос Piper")?;
-        }
-    }
+    remove_piper_voice_files(&root, voice_id)?;
+    ensure!(!piper_voice_installed_id(voice_id), "Голос Piper всё ещё определяется как установленный");
     Ok(())
 }
 
@@ -810,11 +866,7 @@ pub fn uninstall_piper() -> Result<()> {
         }),
         "Останови перевод перед удалением Piper"
     );
-    let root = tts_root()?.join("piper");
-    if root.exists() {
-        fs::remove_dir_all(root).context("Не удалось удалить Piper и установленные голоса")?;
-    }
-    Ok(())
+    remove_directory_transactionally(&tts_root()?.join("piper"))
 }
 
 pub enum LocalTts {
@@ -1257,7 +1309,9 @@ async fn download_file(
     report_progress(progress, stage, 0, total);
     let parent = destination.parent().context("У файла модели нет каталога")?;
     fs::create_dir_all(parent)?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    let mut temp = tempfile::Builder::new()
+        .prefix(TEMP_DOWNLOAD_PREFIX)
+        .tempfile_in(parent)?;
     let mut hasher = sha2::Sha256::new();
     let mut downloaded = 0usize;
     while let Some(chunk) = response.chunk().await? {
@@ -1519,6 +1573,34 @@ mod tests {
         assert_eq!(voice.model_size, 123456);
         assert_eq!(voice.config_size, 789);
         assert_eq!(voice.speakers, vec![(0, "First".into()), (1, "Second".into())]);
+    }
+
+    #[test]
+    fn removing_kokoro_voice_removes_voice_file_and_cached_archive() {
+        let temp = tempfile::tempdir().unwrap();
+        let voice = temp.path().join("af_heart.bin");
+        let packed = temp.path().join("af_heart.npz");
+        fs::write(&voice, b"voice").unwrap();
+        fs::write(&packed, b"cache").unwrap();
+
+        remove_kokoro_voice_files(temp.path(), "af_heart").unwrap();
+
+        assert!(!voice.exists());
+        assert!(!packed.exists());
+    }
+
+    #[test]
+    fn removing_piper_voice_removes_model_and_config() {
+        let temp = tempfile::tempdir().unwrap();
+        let model = temp.path().join("en_US-example-medium.onnx");
+        let config = temp.path().join("en_US-example-medium.onnx.json");
+        fs::write(&model, b"model").unwrap();
+        fs::write(&config, b"{}").unwrap();
+
+        remove_piper_voice_files(temp.path(), "en_US-example-medium").unwrap();
+
+        assert!(!model.exists());
+        assert!(!config.exists());
     }
 
     #[test]

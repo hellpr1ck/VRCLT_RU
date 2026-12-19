@@ -15,7 +15,10 @@ use std::{
 };
 use tokio::sync::Mutex as AsyncMutex;
 use std::sync::mpsc::Sender;
-use super::install::{InstallProgress, report_progress};
+use super::install::{
+    InstallProgress, TEMP_DOWNLOAD_PREFIX, cleanup_download_temps,
+    remove_directory_transactionally, remove_stale_artifact, report_progress,
+};
 
 const CPU_RUNTIME_URL: &str =
     "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip";
@@ -331,13 +334,7 @@ impl LocalWhisper {
             "Останови перевод перед удалением Whisper"
         );
         let root = data_root()?;
-        let runtime = backend.runtime_dir(&root);
-        let marker = backend.marker(&root);
-        if runtime.exists() {
-            fs::remove_dir_all(runtime).context("Не удалось удалить движок Whisper")?;
-        }
-        let _ = fs::remove_file(marker);
-        Ok(())
+        remove_backend_at(&root, backend)
     }
 
     pub fn uninstall() -> Result<()> {
@@ -347,9 +344,63 @@ impl LocalWhisper {
                 .is_some_and(|cache| cache.lock().upgrade().is_some()),
             "Останови перевод перед удалением Whisper"
         );
+        remove_directory_transactionally(&data_root()?)
+    }
+
+    /// Recover incomplete downloads, extraction folders, and interrupted removals.
+    /// A runtime is kept only when its required executable files are present.
+    pub fn recover_interrupted_install() -> Result<()> {
         let root = data_root()?;
-        if root.exists() {
-            fs::remove_dir_all(&root).context("Не удалось удалить локальные файлы Whisper")?;
+        let models = root.parent().context("Не найден каталог моделей")?;
+        remove_stale_artifact(&models.join("whisper.removing"))?;
+        if !root.exists() {
+            return Ok(());
+        }
+
+        cleanup_download_temps(&root)?;
+        for backend in [Backend::Cpu, Backend::Cuda] {
+            let runtime = backend.runtime_dir(&root);
+            let stage = root.join(match backend {
+                Backend::Cpu => "runtime-cpu.installing",
+                Backend::Cuda => "runtime-cuda.installing",
+            });
+            let runtime_name = runtime.file_name()
+                .context("У каталога Whisper нет имени")?
+                .to_string_lossy();
+            let tombstone = runtime.with_file_name(format!("{runtime_name}.removing"));
+            remove_stale_artifact(&stage)?;
+            remove_stale_artifact(&tombstone)?;
+
+            let runtime_valid = find_file(&runtime, "whisper-server.exe")?.is_some()
+                && (backend != Backend::Cuda
+                    || find_file(&runtime, "ggml-cuda.dll")?.is_some());
+            let marker = backend.marker(&root);
+            if runtime_valid {
+                if !marker.is_file() {
+                    fs::write(&marker, b"ready")?;
+                }
+            } else {
+                remove_stale_artifact(&marker)?;
+                remove_stale_artifact(&runtime)?;
+            }
+        }
+
+        let model = root.join(MODEL_NAME);
+        let model_marker = root.join("model.complete");
+        let model_size_valid = fs::metadata(&model)
+            .map(|metadata| metadata.len() >= 70 * 1024 * 1024)
+            .unwrap_or(false);
+        if model_marker.is_file() && !model_size_valid {
+            remove_stale_artifact(&model_marker)?;
+            remove_stale_artifact(&model)?;
+        } else if model.exists() && !model_marker.is_file() {
+            let valid = model_size_valid
+                && file_sha256(&model)?.eq_ignore_ascii_case(MODEL_SHA256);
+            if valid {
+                fs::write(&model_marker, b"ready")?;
+            } else {
+                remove_stale_artifact(&model)?;
+            }
         }
         Ok(())
     }
@@ -591,6 +642,19 @@ fn normalize_language(language: &str) -> String {
     }
 }
 
+fn remove_backend_at(root: &Path, backend: Backend) -> Result<()> {
+    let runtime = backend.runtime_dir(root);
+    let marker = backend.marker(root);
+    remove_directory_transactionally(&runtime)?;
+    remove_stale_artifact(&marker)?;
+    ensure!(
+        !runtime.exists() && !marker.exists(),
+        "Движок Whisper {} не удалён полностью",
+        backend.setting()
+    );
+    Ok(())
+}
+
 async fn download_verified_to_temp(
     url: &str,
     max_bytes: usize,
@@ -611,7 +675,9 @@ async fn download_verified_to_temp(
     }
     report_progress(progress, progress_stage, 0, content_length);
 
-    let mut stage = tempfile::NamedTempFile::new_in(directory)?;
+    let mut stage = tempfile::Builder::new()
+        .prefix(TEMP_DOWNLOAD_PREFIX)
+        .tempfile_in(directory)?;
     let mut hasher = Sha256::new();
     let mut total = 0usize;
     while let Some(chunk) = response.chunk().await? {
@@ -891,6 +957,53 @@ mod tests {
         assert_eq!(Backend::from_setting("invalid"), Backend::Cpu);
         assert_eq!(Backend::Cpu.setting(), "cpu");
         assert_eq!(Backend::Cuda.setting(), "cuda");
+    }
+
+    #[test]
+    fn removing_cpu_engine_deletes_its_runtime_but_keeps_cuda_and_shared_model() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let cpu = Backend::Cpu.runtime_dir(root);
+        let cuda = Backend::Cuda.runtime_dir(root);
+        fs::create_dir_all(&cpu).unwrap();
+        fs::create_dir_all(&cuda).unwrap();
+        fs::write(cpu.join("whisper-server.exe"), b"cpu").unwrap();
+        fs::write(cuda.join("whisper-server.exe"), b"cuda").unwrap();
+        fs::write(root.join(MODEL_NAME), b"shared model").unwrap();
+        fs::write(Backend::Cpu.marker(root), b"ready").unwrap();
+        fs::write(Backend::Cuda.marker(root), b"ready").unwrap();
+
+        remove_backend_at(root, Backend::Cpu).unwrap();
+
+        assert!(!cpu.exists());
+        assert!(!Backend::Cpu.marker(root).exists());
+        assert!(cuda.join("whisper-server.exe").is_file());
+        assert!(Backend::Cuda.marker(root).is_file());
+        assert!(root.join(MODEL_NAME).is_file());
+    }
+
+    #[test]
+    fn removing_cuda_engine_deletes_its_runtime_but_keeps_cpu_and_shared_model() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let cpu = Backend::Cpu.runtime_dir(root);
+        let cuda = Backend::Cuda.runtime_dir(root);
+        fs::create_dir_all(&cpu).unwrap();
+        fs::create_dir_all(&cuda).unwrap();
+        fs::write(cpu.join("whisper-server.exe"), b"cpu").unwrap();
+        fs::write(cuda.join("whisper-server.exe"), b"cuda").unwrap();
+        fs::write(cuda.join("ggml-cuda.dll"), b"cuda").unwrap();
+        fs::write(root.join(MODEL_NAME), b"shared model").unwrap();
+        fs::write(Backend::Cpu.marker(root), b"ready").unwrap();
+        fs::write(Backend::Cuda.marker(root), b"ready").unwrap();
+
+        remove_backend_at(root, Backend::Cuda).unwrap();
+
+        assert!(!cuda.exists());
+        assert!(!Backend::Cuda.marker(root).exists());
+        assert!(cpu.join("whisper-server.exe").is_file());
+        assert!(Backend::Cpu.marker(root).is_file());
+        assert!(root.join(MODEL_NAME).is_file());
     }
 
     #[test]

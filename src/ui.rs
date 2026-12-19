@@ -158,6 +158,10 @@ impl Studio {
         let ctx = &cc.egui_ctx;
         platform::register_console(cc);
         setup(ctx);
+        let recovery_error = audio::recover_interrupted_installs()
+            .err()
+            .map(|error| format!("Не удалось завершить очистку прошлой установки: {error:#}"))
+            .unwrap_or_default();
         let config = Config::load(&path);
         let error = config
             .as_ref()
@@ -282,7 +286,7 @@ impl Studio {
             install_progress_sample_bytes: 0,
             install_speed_bytes_per_sec: 0.0,
             install_name: String::new(),
-            install_status: String::new(),
+            install_status: recovery_error,
             piper_catalog: Vec::new(),
             piper_catalog_rx: None,
             piper_catalog_error: String::new(),
@@ -1005,8 +1009,8 @@ impl Studio {
         let lang = self.lang;
         let mut selected = self.draft.s("/stt/whisper_backend").to_owned();
         let busy = self.running || self.install_rx.is_some();
+
         ui.horizontal(|ui| {
-            ui.label(lang.t("Обработка", "Backend", "", ""));
             ComboBox::from_id_salt("whisper-backend")
                 .selected_text(if selected == "cuda" { "NVIDIA CUDA" } else { "CPU" })
                 .show_ui(ui, |ui| {
@@ -1018,7 +1022,6 @@ impl Studio {
 
         let cpu_installed = LocalWhisper::is_installed(Backend::Cpu).unwrap_or(false);
         let cuda_installed = LocalWhisper::is_installed(Backend::Cuda).unwrap_or(false);
-        let model_installed = LocalWhisper::is_model_installed().unwrap_or(false);
 
         ui.horizontal_wrapped(|ui| {
             ui.label(if cpu_installed {
@@ -1026,15 +1029,15 @@ impl Studio {
             } else {
                 lang.t("CPU · не установлен", "CPU · not installed", "", "")
             });
-            let cpu_action = if cpu_installed {
+            let action = if cpu_installed {
                 lang.t("Удалить CPU", "Remove CPU", "", "")
             } else {
                 lang.t("Установить CPU", "Install CPU", "", "")
             };
-            if ui.add_enabled(!busy, Button::new(cpu_action)).clicked() {
+            if ui.add_enabled(!busy, Button::new(action)).clicked() {
                 if cpu_installed {
                     match LocalWhisper::uninstall_backend(Backend::Cpu) {
-                        Ok(()) => self.install_status = lang.t("Компонент CPU удалён.", "CPU component removed.", "", "").into(),
+                        Ok(()) => self.install_status.clear(),
                         Err(error) => self.install_status = format!("{}: {error:#}", lang.t("Ошибка", "Error", "", "")),
                     }
                 } else {
@@ -1042,32 +1045,29 @@ impl Studio {
                 }
             }
         });
+
         ui.horizontal_wrapped(|ui| {
             ui.label(if cuda_installed {
                 lang.t("CUDA · установлена", "CUDA · installed", "", "")
             } else {
                 lang.t("CUDA · не установлена", "CUDA · not installed", "", "")
             });
-            if ui.add_enabled(!busy && !cuda_installed, Button::new(lang.t("Установить CUDA · 702 МБ", "Install CUDA · 702 MB", "", ""))).clicked() {
-                self.begin_whisper_install(Backend::Cuda);
-            }
-            if ui.add_enabled(!busy && cuda_installed, Button::new(lang.t("Удалить CUDA", "Remove CUDA", "", ""))).clicked() {
-                match LocalWhisper::uninstall_backend(Backend::Cuda) {
-                    Ok(()) => self.install_status = lang.t("Компонент CUDA удалён.", "CUDA component removed.", "", "").into(),
-                    Err(error) => self.install_status = format!("{}: {error:#}", lang.t("Ошибка", "Error", "", "")),
+            let action = if cuda_installed {
+                lang.t("Удалить CUDA", "Remove CUDA", "", "")
+            } else {
+                lang.t("Установить CUDA · 702 МБ", "Install CUDA · 702 MB", "", "")
+            };
+            if ui.add_enabled(!busy, Button::new(action)).clicked() {
+                if cuda_installed {
+                    match LocalWhisper::uninstall_backend(Backend::Cuda) {
+                        Ok(()) => self.install_status.clear(),
+                        Err(error) => self.install_status = format!("{}: {error:#}", lang.t("Ошибка", "Error", "", "")),
+                    }
+                } else {
+                    self.begin_whisper_install(Backend::Cuda);
                 }
             }
         });
-        if model_installed {
-            ui.collapsing(lang.t("Дополнительно", "Advanced", "", ""), |ui| {
-                if ui.add_enabled(!busy, Button::new(lang.t("Удалить все файлы Whisper", "Remove all Whisper files", "", ""))).clicked() {
-                    match LocalWhisper::uninstall() {
-                        Ok(()) => self.install_status = lang.t("Whisper удалён.", "Whisper removed.", "", "").into(),
-                        Err(error) => self.install_status = format!("{}: {error:#}", lang.t("Ошибка", "Error", "", "")),
-                    }
-                }
-            });
-        }
     }
 
     fn install_progress_ui(&self, ui: &mut Ui, ctx: &Context) {
@@ -1216,7 +1216,8 @@ impl Studio {
         if !languages.iter().any(|(code, _)| *code == language.as_str()) {
             language = "en-US".to_owned();
         }
-        let mut voice = self.draft.s("/tts/kokoro_voice").to_owned();
+        let previous_voice = self.draft.s("/tts/kokoro_voice").to_owned();
+        let mut voice = previous_voice.clone();
         let voices = KOKORO_VOICES.iter()
             .filter(|item| item.language_code == language)
             .collect::<Vec<_>>();
@@ -1268,6 +1269,9 @@ impl Studio {
         });
         self.draft.data["tts"]["kokoro_language"] = language.clone().into();
         self.draft.data["tts"]["kokoro_voice"] = voice.clone().into();
+        if voice != previous_voice {
+            self.install_status.clear();
+        }
 
         let installed = local_tts::kokoro_voice_installed(&voice);
         ui.horizontal_wrapped(|ui| {
@@ -1283,19 +1287,11 @@ impl Studio {
             })).clicked() {
                 if installed {
                     match local_tts::remove_kokoro_voice(&voice) {
-                        Ok(()) => self.install_status = lang.t("Голос удалён.", "Voice removed.", "", "").into(),
+                        Ok(()) => self.install_status.clear(),
                         Err(error) => self.install_status = format!("{}: {error:#}", lang.t("Ошибка", "Error", "", "")),
                     }
                 } else {
                     self.begin_kokoro_install(voice.clone());
-                }
-            }
-        });
-        ui.collapsing(lang.t("Дополнительно", "Advanced", "", ""), |ui| {
-            if ui.add_enabled(!busy, Button::new(lang.t("Удалить все файлы Kokoro", "Remove all Kokoro files", "", ""))).clicked() {
-                match local_tts::uninstall_kokoro() {
-                    Ok(()) => self.install_status = lang.t("Kokoro удалён.", "Kokoro removed.", "", "").into(),
-                    Err(error) => self.install_status = format!("{}: {error:#}", lang.t("Ошибка", "Error", "", "")),
                 }
             }
         });
@@ -1363,7 +1359,8 @@ impl Studio {
         available.sort_by(|a, b| {
             a.label(lang).cmp(&b.label(lang))
         });
-        let mut voice_id = self.draft.s("/tts/piper_voice").to_owned();
+        let previous_voice_id = self.draft.s("/tts/piper_voice").to_owned();
+        let mut voice_id = previous_voice_id.clone();
         if !available.iter().any(|voice| voice.id == voice_id) {
             voice_id = available.first().map(|voice| voice.id.clone()).unwrap_or_default();
         }
@@ -1411,6 +1408,9 @@ impl Studio {
         });
         self.draft.data["tts"]["piper_language"] = language.clone().into();
         self.draft.data["tts"]["piper_voice"] = voice_id.clone().into();
+        if voice_id != previous_voice_id {
+            self.install_status.clear();
+        }
 
         let selected = available.iter().find(|voice| voice.id == voice_id).cloned();
         let installed = selected.as_ref().is_some_and(local_tts::piper_voice_installed);
@@ -1427,7 +1427,7 @@ impl Studio {
             })).clicked() {
                 if installed {
                     match local_tts::remove_piper_voice(&voice_id) {
-                        Ok(()) => self.install_status = lang.t("Голос удалён.", "Voice removed.", "", "").into(),
+                        Ok(()) => self.install_status.clear(),
                         Err(error) => self.install_status = format!("{}: {error:#}", lang.t("Ошибка", "Error", "", "")),
                     }
                 } else if let Some(voice) = selected.clone() {
@@ -1466,14 +1466,6 @@ impl Studio {
             self.draft.data["tts"]["piper_speaker"] = 0.into();
         }
 
-        ui.collapsing(lang.t("Дополнительно", "Advanced", "", ""), |ui| {
-            if ui.add_enabled(!busy, Button::new(lang.t("Удалить все файлы Piper", "Remove all Piper files", "", ""))).clicked() {
-                match local_tts::uninstall_piper() {
-                    Ok(()) => self.install_status = lang.t("Piper удалён.", "Piper removed.", "", "").into(),
-                    Err(error) => self.install_status = format!("{}: {error:#}", lang.t("Ошибка", "Error", "", "")),
-                }
-            }
-        });
     }
 
     fn engine_form(&mut self, ui: &mut Ui, ctx: &Context) {
@@ -1489,7 +1481,6 @@ impl Studio {
             ));
             let mut stt = self.draft.s("/stt/provider").to_owned();
             ui.horizontal(|ui| {
-                ui.label(lang.t("Движок", "Engine", "", ""));
                 ComboBox::from_id_salt("stt-provider")
                     .selected_text(if stt == "whisper" {
                         lang.t("Whisper · локально", "Whisper · local", "", "")
@@ -1536,7 +1527,6 @@ impl Studio {
             ));
             let mut translator = self.draft.s("/translation/provider").to_owned();
             ui.horizontal(|ui| {
-                ui.label(lang.t("Сервис", "Service", "", ""));
                 ComboBox::from_id_salt("translation-provider")
                     .selected_text(match translator.as_str() {
                         "google" => "Google Translate",
@@ -1588,15 +1578,9 @@ impl Studio {
         ui.add_space(8.);
         card(ui, |ui| {
             ui.label(bold(lang.t("3. Озвучка перевода", "3. Voice synthesis", "", ""), 17.));
-            hint(ui, lang.t(
-                "Выберите, как воспроизводить переведённую речь.",
-                "Choose how translated speech is spoken.",
-                "",
-                ""
-            ));
-            let mut tts = self.draft.s("/tts/provider").to_owned();
+            let previous_tts = self.draft.s("/tts/provider").to_owned();
+            let mut tts = previous_tts.clone();
             ui.horizontal(|ui| {
-                ui.label(lang.t("Движок", "Engine", "", ""));
                 ComboBox::from_id_salt("tts-provider")
                     .selected_text(match tts.as_str() {
                         "voicekit" => lang.t("Voice Kit · облако", "Voice Kit · cloud", "", ""),
@@ -1610,6 +1594,9 @@ impl Studio {
                     });
             });
             self.draft.data["tts"]["provider"] = tts.clone().into();
+            if tts != previous_tts {
+                self.install_status.clear();
+            }
             match tts.as_str() {
                 "voicekit" => {
                     hint(ui, lang.t(
@@ -1641,8 +1628,8 @@ impl Studio {
                 }
                 "kokoro" => {
                     hint(ui, lang.t(
-                        "Локально. Первая установка загружает движок и выбранный голос.",
-                        "Local synthesis. First-time setup downloads the engine and selected voice.",
+                        "Естественная, выразительная речь; выше требования к ресурсам.",
+                        "Expressive, natural-sounding speech; higher resource use.",
                         "",
                         ""
                     ));
@@ -1650,8 +1637,8 @@ impl Studio {
                 }
                 _ => {
                     hint(ui, lang.t(
-                        "Локально. Первая установка загружает движок и выбранную модель.",
-                        "Local synthesis. First-time setup downloads the engine and selected model.",
+                        "Быстрый и лёгкий движок — хорошо подходит для слабых ПК.",
+                        "Fast and lightweight — a good fit for modest PCs.",
                         "",
                         ""
                     ));
@@ -2326,7 +2313,21 @@ impl Studio {
         *self.draft.data.pointer_mut(path).unwrap() = value.into();
     }
     fn filter_form(&mut self, ui: &mut Ui, inbound: bool) {
-        self.check(ui, Config::speech_filter_path(inbound), self.lang.speech_filter());
+        let lang = self.lang;
+        let path = Config::speech_filter_path(inbound);
+        let mut enabled = self.draft.b(path);
+        let response = ui.checkbox(&mut enabled, lang.speech_filter());
+        if response.changed() {
+            if let Some(value) = self.draft.data.pointer_mut(path) {
+                *value = enabled.into();
+            }
+        }
+        response.on_hover_text(lang.t(
+            "Шумоподавление может ослаблять тихие согласные. Если пропадают начала слов, попробуйте выключить его.",
+            "Noise reduction may weaken quiet consonants. Disable it if word beginnings are missing.",
+            "",
+            ""
+        ));
     }
     fn toggle_lane(&mut self, i: usize, ctx: &Context) {
         let path = Config::switch_path(i == 1);
@@ -2404,11 +2405,7 @@ impl eframe::App for Studio {
             self.install_progress_sample_at = None;
             self.install_speed_bytes_per_sec = 0.0;
             self.install_status = match result {
-                Ok(()) => format!(
-                    "{}: {}.",
-                    self.install_name,
-                    self.lang.t("установлено", "installed", "", "")
-                ),
+                Ok(()) => String::new(),
                 Err(error) => format!(
                     "{} {}: {error}",
                     self.lang.t("Ошибка установки", "Installation failed for", "", ""),
