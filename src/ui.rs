@@ -134,8 +134,10 @@ impl Studio {
                 if !quitting {
                     menu_paint.send_viewport_cmd(ViewportCommand::Visible(true));
                     menu_paint.send_viewport_cmd(ViewportCommand::Focus);
+                    platform::restore_console(&menu_paint);
+                } else {
+                    platform::wake_console(&menu_paint);
                 }
-                menu_paint.request_repaint();
             }
         }));
 
@@ -155,7 +157,7 @@ impl Studio {
                 let _ = notify.send(Action::Show);
                 paint.send_viewport_cmd(ViewportCommand::Visible(true));
                 paint.send_viewport_cmd(ViewportCommand::Focus);
-                paint.request_repaint();
+                platform::restore_console(&paint);
             }
         }));
         let tray = tray_icon::Icon::from_rgba(icon.rgba, icon.width, icon.height)
