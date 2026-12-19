@@ -427,6 +427,19 @@ mod tests {
         assert!(env.cable().text_only(&c));
     }
     #[test]
+    fn auto_setup_repairs_a_missing_saved_tts_output() {
+        let env = Environment {
+            outputs: vec!["Speakers".into(), "Voicemeeter Input".into()],
+            default_output: "Speakers".into(),
+            ..Default::default()
+        };
+        let mut cfg = crate::config::Config::default();
+        cfg.data["outbound"]["tts_device"] = "Disconnected endpoint".into();
+        let plan = env.plan(&cfg);
+        assert_eq!(plan.out.as_deref(), Some("Speakers"));
+    }
+
+    #[test]
     fn auto_setup_respects_existing_mic_and_running_game() {
         let mut env = Environment {
             inputs: vec!["Headset".into()],

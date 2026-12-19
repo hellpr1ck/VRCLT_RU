@@ -447,7 +447,6 @@ impl Studio {
                             .clicked()
                         {
                             self.open_checks(ctx);
-                            self.propose_plan();
                         }
                     });
                 });

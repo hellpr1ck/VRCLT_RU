@@ -25,12 +25,12 @@
 
 | Сервис | Назначение | Бесплатный режим |
 |---|---|---|
-| [Voice Kit](https://ttsapi.ru/account) | Распознавание речи и TTS | 150 минут STT и 5 000 символов TTS в месяц; без потоковой обработки |
+| [Voice Kit](https://ttsapi.ru/account) | Распознавание речи и TTS | Free: 30 минут STT и 10 000 символов TTS в месяц; без потоковой обработки |
 | [Google Translate](https://github.com/hua1995116/google-translate-open-api) | Перевод текста | Неофициальный веб-интерфейс без ключа; Google может ограничивать автоматические запросы |
 | [MyMemory](https://mymemory.translated.net/doc/usagelimits.php) | Дополнительный перевод | Без ключа, до 5 000 символов в сутки анонимно |
 | [LibreTranslate (public mirror)](https://github.com/LibreTranslate/LibreTranslate) | Дополнительный перевод | Бесплатные community-hosted mirrors; доступность не гарантируется |
 
-**Рекомендуемая связка:** Voice Kit → Google Translate → MyMemory → LibreTranslate → Argos (локально) → RHVoice. При HTTP-ошибке, лимите, пустом или невалидном ответе приложение автоматически пробует следующий переводчик; Argos работает локально после установки. LibreTranslate использует бесплатные публичные mirrors, поддерживаемые сторонними владельцами, поэтому доступность не гарантируется.
+**Рекомендуемая связка:** Voice Kit → Google Translate → MyMemory → LibreTranslate → Argos (локально) → RHVoice. При HTTP-ошибке, лимите, пустом или невалидном ответе приложение автоматически пробует следующий переводчик; Argos работает локально после установки. LibreTranslate использует бесплатные публичные mirrors, включая российский endpoint https://translate.lotigara.ru/translate; они поддерживаются сторонними владельцами, поэтому доступность не гарантируется.
 
 
 ## Полностью локальный режим
