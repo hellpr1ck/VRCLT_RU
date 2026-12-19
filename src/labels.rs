@@ -28,7 +28,7 @@ impl Lang {
     pub fn step(self, i: usize) -> &'static str {
         match i {
             0 => self.t("Приложение", "Application", "", ""),
-            1 => self.t("Параметры", "Settings", "", ""),
+            1 => self.t("Сервисы", "Services", "", ""),
             _ => self.t("Аудиоустройства", "Audio devices", "", ""),
         }
     }
@@ -88,6 +88,7 @@ fn russian<'a>(en: &'a str) -> Option<&'a str> {
         "Connected" => "Подключено",
         "Connecting" => "Подключение",
         "Settings" => "Параметры",
+        "Services" => "Сервисы",
         "Console" => "Консоль",
         "Console font" => "Шрифт консоли",
         "Conversation" => "Диалог",

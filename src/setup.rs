@@ -338,8 +338,18 @@ impl Environment {
                     .or_else(|| real.first().copied())
                     .cloned();
             }
-            // VRCLT no longer installs or auto-wires VB-CABLE. The user selects
-            // their Voicemeeter/virtual microphone and playback endpoints manually.
+            // Repair a missing saved playback endpoint, keeping working
+            // Windows and Voicemeeter choices untouched.
+            if !c.b("/outbound/text_only") && c.b("/outbound/voice_output") {
+                if self.current(false, c.s("/outbound/tts_device")).is_empty() {
+                    plan.out = self.outputs
+                        .iter()
+                        .find(|n| !self.default_output.is_empty() && matches_device(n, &self.default_output))
+                        .or_else(|| self.outputs.first())
+                        .cloned();
+                }
+            }
+            // VRCLT no longer installs or auto-wires VB-CABLE.
         }
         plan.osc = self.game && !self.game_open && self.needs_osc(c) && self.osc != Some(true);
         plan
@@ -416,6 +426,19 @@ mod tests {
         c.data["outbound"]["text_only"] = true.into();
         assert!(env.cable().text_only(&c));
     }
+    #[test]
+    fn auto_setup_repairs_a_missing_saved_tts_output() {
+        let env = Environment {
+            outputs: vec!["Speakers".into(), "Voicemeeter Input".into()],
+            default_output: "Speakers".into(),
+            ..Default::default()
+        };
+        let mut cfg = crate::config::Config::default();
+        cfg.data["outbound"]["tts_device"] = "Disconnected endpoint".into();
+        let plan = env.plan(&cfg);
+        assert_eq!(plan.out.as_deref(), Some("Speakers"));
+    }
+
     #[test]
     fn auto_setup_respects_existing_mic_and_running_game() {
         let mut env = Environment {
