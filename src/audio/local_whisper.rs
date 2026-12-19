@@ -824,6 +824,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn backend_setting_defaults_safely_to_cpu_and_accepts_cuda() {
+        assert_eq!(Backend::from_setting("cpu"), Backend::Cpu);
+        assert_eq!(Backend::from_setting("cuda"), Backend::Cuda);
+        assert_eq!(Backend::from_setting("CUDA"), Backend::Cuda);
+        assert_eq!(Backend::from_setting("invalid"), Backend::Cpu);
+        assert_eq!(Backend::Cpu.setting(), "cpu");
+        assert_eq!(Backend::Cuda.setting(), "cuda");
+    }
+
+    #[test]
     fn parses_russian_language_probability_and_punctuation() {
         let value = serde_json::json!({
             "text": "Привет! Ты уже идёшь?",
