@@ -114,7 +114,7 @@ impl Studio {
         let quit_id = quit_item.id().clone();
         let menu_notify = tx.clone();
         let menu_paint = ctx.clone();
-        MenuEvent::set_event_handler(Some(move |event| {
+        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
             let action = if event.id == open_id {
                 Some(Action::Show)
             } else if event.id == settings_id {
