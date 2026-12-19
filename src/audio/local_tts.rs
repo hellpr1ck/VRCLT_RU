@@ -1,8 +1,8 @@
 //! Local Kokoro and Piper speech synthesis with per-voice installers.
 use super::install::{
     InstallProgress, TEMP_DOWNLOAD_PREFIX, cleanup_download_temps,
-    cleanup_removing_files, remove_directory_transactionally,
-    remove_file_transactionally, remove_stale_artifact, report_progress,
+    cleanup_removing_files, remove_file_transactionally,
+    remove_stale_artifact, report_progress,
 };
 use anyhow::{Context, Result, bail, ensure};
 use parking_lot::Mutex;
@@ -589,16 +589,6 @@ pub fn remove_kokoro_voice(voice: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn uninstall_kokoro() -> Result<()> {
-    ensure!(
-        !KOKORO_WORKERS.get().is_some_and(|cache| {
-            cache.lock().values().any(|worker| worker.upgrade().is_some())
-        }),
-        "Останови перевод перед удалением Kokoro"
-    );
-    remove_directory_transactionally(&tts_root()?.join("kokoro"))
-}
-
 /// Remove incomplete Python package installs, orphaned downloads, and deletion
 /// tombstones left by an interrupted shutdown.
 pub fn recover_interrupted_installs() -> Result<()> {
@@ -859,17 +849,11 @@ pub fn remove_piper_voice(voice_id: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn uninstall_piper() -> Result<()> {
-    ensure!(
-        !PIPER_WORKERS.get().is_some_and(|cache| {
-            cache.lock().values().any(|worker| worker.upgrade().is_some())
-        }),
-        "Останови перевод перед удалением Piper"
-    );
-    remove_directory_transactionally(&tts_root()?.join("piper"))
+pub(crate) struct LocalTts {
+    engine: LocalTtsEngine,
 }
 
-pub enum LocalTts {
+enum LocalTtsEngine {
     Kokoro(Arc<Mutex<KokoroWorker>>),
     Piper(Arc<Mutex<PiperWorker>>, u32),
 }
@@ -886,7 +870,7 @@ impl LocalTts {
                 ensure!(kokoro_voice_installed(voice), "Голос Kokoro не установлен. Установи выбранный голос в настройках озвучки.");
                 let cache = KOKORO_WORKERS.get_or_init(|| Mutex::new(HashMap::new()));
                 if let Some(worker) = cache.lock().get(voice).and_then(Weak::upgrade) {
-                    return Ok(Self::Kokoro(worker));
+                    return Ok(Self { engine: LocalTtsEngine::Kokoro(worker) });
                 }
                 let root = tts_root()?.join("kokoro");
                 let (_, _, model_file, _) = kokoro_model_spec(info.language_code);
@@ -903,7 +887,7 @@ impl LocalTts {
                 ).await.context("Запуск Kokoro превысил 2 минуты")???;
                 let worker = Arc::new(Mutex::new(worker));
                 cache.lock().insert(voice.to_owned(), Arc::downgrade(&worker));
-                Ok(Self::Kokoro(worker))
+                Ok(Self { engine: LocalTtsEngine::Kokoro(worker) })
             }
             "piper" => {
                 ensure!(valid_voice_id(voice), "Некорректный идентификатор голоса Piper");
@@ -919,20 +903,20 @@ impl LocalTts {
                 let config = root.join(format!("{voice}.onnx.json"));
                 ensure!(model.is_file() && config.is_file(), "Голос Piper не установлен. Установи выбранный голос в настройках озвучки.");
                 let worker = shared_piper_worker(voice.to_owned(), model, config).await?;
-                Ok(Self::Piper(worker, speaker_id))
+                Ok(Self { engine: LocalTtsEngine::Piper(worker, speaker_id) })
             }
             _ => bail!("Локальный TTS-провайдер не выбран"),
         }
     }
 
     pub async fn synthesize(&self, text: &str) -> Result<Vec<u8>> {
-        match self {
-            Self::Kokoro(worker) => {
+        match &self.engine {
+            LocalTtsEngine::Kokoro(worker) => {
                 let worker = worker.clone();
                 let text = text.to_owned();
                 tokio::task::spawn_blocking(move || worker.lock().synthesize(&text)).await?
             }
-            Self::Piper(worker, speaker_id) => {
+            LocalTtsEngine::Piper(worker, speaker_id) => {
                 let worker = worker.clone();
                 let text = text.to_owned();
                 let speaker_id = *speaker_id;
