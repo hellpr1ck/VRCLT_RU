@@ -1,8 +1,8 @@
 # VRCLT settings. User keys stay in %LOCALAPPDATA%\\vrclt\\config.yaml.
-config_version: 8
+config_version: 9
 
 stt:
-  provider: voicekit          # voicekit (cloud) | vosk (offline, Russian/English)
+  provider: voicekit          # voicekit (cloud) | whisper (offline multilingual, punctuation) | vosk (legacy offline RU/EN)
 
 voicekit:
   api_key: ""                 # VOICEKIT_API_KEY
@@ -64,7 +64,7 @@ hotkeys:                       # Windows global hotkeys for PC/desktop controls
 outbound:                 # my voice -> others (VRChat hears the translation)
   enabled: true
   target_language: en
-  source_language: ru          # мой микрофон всегда русский
+  source_language: auto        # Voice Kit/Whisper detect language; only Russian microphone speech is translated
   echo_target_language: false
   mic_device: ""          # substring of device name; "" = default input
   speech_filter: false
