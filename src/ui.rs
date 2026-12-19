@@ -1660,7 +1660,9 @@ impl Studio {
             }
         });
 
-        if stt == "voicekit" || tts == "voicekit" {
+        if self.draft.s("/stt/provider") == "voicekit"
+            || self.draft.s("/tts/provider") == "voicekit"
+        {
             ui.add_space(8.);
             self.key_editor(ui);
         }
