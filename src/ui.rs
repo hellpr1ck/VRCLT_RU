@@ -366,7 +366,8 @@ impl Studio {
         for inbound in [false, true] {
             if !c.translation_active(inbound) { continue; }
             let target_language = c.s(Config::target_path(inbound));
-            let target_base = target_language.trim().to_ascii_lowercase()
+            let target_language_normalized = target_language.trim().to_ascii_lowercase();
+            let target_base = target_language_normalized
                 .split(['-', '_']).next().unwrap_or("");
             // Russian TTS is deliberately not offered by local Kokoro/Piper.
             let speaks = (if inbound {
@@ -393,7 +394,8 @@ impl Studio {
                     let voice = c.s("/tts/piper_voice");
                     (c.s("/tts/piper_language"), voice, crate::audio::local_tts::piper_voice_installed_id(voice))
                 };
-                let voice_base = language.trim().to_ascii_lowercase()
+                let voice_language_normalized = language.trim().to_ascii_lowercase();
+                let voice_base = voice_language_normalized
                     .split(['-', '_']).next().unwrap_or("");
                 if voice_base != target_base {
                     return Err((1, format!("Выбранный голос {} не подходит для языка перевода {}. Выбери голос для этого языка.", c.s("/tts/provider"), target_language)));
