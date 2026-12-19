@@ -184,7 +184,7 @@ fn russian<'a>(en: &'a str) -> Option<&'a str> {
         "Session running" => "Сеанс запущен",
         "Set VR and desktop microphones to CABLE Output." => "Выберите CABLE Output как микрофон в VR и Windows.",
         "Set up key" => "Настроить ключ",
-        "Settings" => "Настройки",
+        "Settings" => "Параметры",
         "Setup check" => "Проверка настройки",
         "Setup checklist" => "Список проверки",
         "Show original" => "Показывать оригинал",
