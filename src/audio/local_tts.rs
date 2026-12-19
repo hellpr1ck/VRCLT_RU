@@ -741,7 +741,7 @@ pub async fn install_piper_voice(
             None,
             Some(voice.model_size),
             progress.as_ref(),
-            &format!("Загрузка Piper: {} (модель)", voice.id),
+            &format!("Загрузка Piper: {} (модель)", voice.voice_name),
         ).await?;
     }
     if !config_path.is_file() || fs::metadata(&config_path)?.len() != voice.config_size {
@@ -756,7 +756,7 @@ pub async fn install_piper_voice(
             None,
             Some(voice.config_size),
             progress.as_ref(),
-            &format!("Загрузка Piper: {} (настройки)", voice.id),
+            &format!("Загрузка Piper: {} (настройки)", voice.voice_name),
         ).await?;
     }
     report_progress(progress.as_ref(), "Проверка голоса Piper", 0, None);
