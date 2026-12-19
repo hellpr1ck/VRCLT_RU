@@ -364,10 +364,10 @@ impl LocalWhisper {
                 Backend::Cpu => "runtime-cpu.installing",
                 Backend::Cuda => "runtime-cuda.installing",
             });
-            let tombstone = runtime.with_file_name(format!(
-                "{}.removing",
-                runtime.file_name().unwrap_or_default().to_string_lossy()
-            ));
+            let runtime_name = runtime.file_name()
+                .context("У каталога Whisper нет имени")?
+                .to_string_lossy();
+            let tombstone = runtime.with_file_name(format!("{runtime_name}.removing"));
             remove_stale_artifact(&stage)?;
             remove_stale_artifact(&tombstone)?;
 
