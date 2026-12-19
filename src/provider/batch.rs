@@ -181,6 +181,11 @@ fn set_lane_status(lane: &Lane, message: impl Into<String>) {
 }
 
 pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
+    let target_language = cfg.s(Config::target_path(lane.inbound));
+    let target_base = target_language.trim().to_ascii_lowercase()
+        .split(['-', '_']).next().unwrap_or("");
+    // Russian TTS is intentionally disabled; Russian subtitles and translation still work.
+    let speak = speak && target_base != "ru";
     let stt_provider = cfg.s("/stt/provider");
     let tts_provider = cfg.s("/tts/provider");
     let needs_voicekit = stt_provider == "voicekit" || (speak && tts_provider == "voicekit");
