@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use parking_lot::Mutex;
 use reqwest::Client;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -15,11 +16,12 @@ use std::{
 };
 
 const KOKORO_MODEL_URL: &str =
-    "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx";
+    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.int8.onnx";
 const KOKORO_MODEL_SHA256: &str =
-    "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478";
-const KOKORO_MODEL_FILE: &str = "model_quantized.onnx";
-const KOKORO_MODEL_MAX: usize = 100 * 1024 * 1024;
+    "ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c";
+const KOKORO_MODEL_FILE: &str = "kokoro-v1.0.int8.onnx";
+const KOKORO_MODEL_SIZE: u64 = 114_119_327;
+const KOKORO_MODEL_MAX: usize = 130 * 1024 * 1024;
 const KOKORO_PACKAGE_VERSION: &str = "0.6.1";
 const KOKORO_VOICE_MAX: usize = 600 * 1024;
 const PIPER_CATALOG_URL: &str =
@@ -102,7 +104,7 @@ pub fn kokoro_voice_installed(voice: &str) -> bool {
     voice_path.is_file()
         && fs::metadata(&voice_path).map(|m| m.len() == 522_240).unwrap_or(false)
         && model_path.is_file()
-        && fs::metadata(model_path).map(|m| m.len() == 92_361_116).unwrap_or(false)
+        && fs::metadata(model_path).map(|m| m.len() == KOKORO_MODEL_SIZE).unwrap_or(false)
 }
 
 pub async fn install_kokoro_voice(
@@ -120,13 +122,21 @@ pub async fn install_kokoro_voice(
         .await??;
 
     let model_path = root.join(KOKORO_MODEL_FILE);
-    if !model_path.is_file() || fs::metadata(&model_path)?.len() < 80 * 1024 * 1024 {
+    let model_valid = if model_path.is_file() {
+        let path = model_path.clone();
+        tokio::task::spawn_blocking(move || file_sha256(&path))
+            .await??
+            .eq_ignore_ascii_case(KOKORO_MODEL_SHA256)
+    } else {
+        false
+    };
+    if !model_valid {
         download_file(
             KOKORO_MODEL_URL,
             &model_path,
             KOKORO_MODEL_MAX,
             Some(KOKORO_MODEL_SHA256),
-            None,
+            Some(KOKORO_MODEL_SIZE),
             progress.as_ref(),
             "Загрузка модели Kokoro",
         ).await?;
@@ -799,6 +809,20 @@ async fn download_file(
     temp.as_file().sync_all()?;
     temp.persist(destination).map_err(|error| error.error)?;
     Ok(())
+}
+
+fn file_sha256(path: &Path) -> Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 fn tts_root() -> Result<PathBuf> {
