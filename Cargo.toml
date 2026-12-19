@@ -15,7 +15,7 @@ ndarray = "0.17"
 openvr_sys = "2.1.4"
 parking_lot = "0.12"
 raw-window-handle = "0.6"
-reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "multipart", "blocking"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "multipart", "blocking", "stream"] }
 rosc = "0.11"
 semver = "1"
 serde_json = "1"
