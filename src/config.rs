@@ -181,7 +181,27 @@ impl Config {
         if let Some(root) = cfg.data.as_object_mut() {
             root.remove("gigachat");
         }
-        cfg.data["config_version"] = 11.into();
+        // RHVoice is retired. Preserve Voice Kit, and move all local TTS
+        // users to Piper; the selected Piper/Kokoro voice is installed separately.
+        if cfg.s("/tts/provider") == "rhvoice" {
+            cfg.data["tts"]["provider"] = "piper".into();
+        }
+        if !["piper", "kokoro", "voicekit"].contains(&cfg.s("/tts/provider")) {
+            cfg.data["tts"]["provider"] = "piper".into();
+        }
+        if cfg.s("/tts/piper_language").is_empty() {
+            cfg.data["tts"]["piper_language"] = "en_US".into();
+        }
+        if cfg.s("/tts/piper_voice").is_empty() {
+            cfg.data["tts"]["piper_voice"] = "en_US-lessac-medium".into();
+        }
+        if cfg.s("/tts/kokoro_language").is_empty() {
+            cfg.data["tts"]["kokoro_language"] = "en-US".into();
+        }
+        if cfg.s("/tts/kokoro_voice").is_empty() {
+            cfg.data["tts"]["kokoro_voice"] = "af_heart".into();
+        }
+        cfg.data["config_version"] = 12.into();
         if let Some(lines) = cfg.data["outbound"]["glossary"].as_array() {
             let terms = lines
                 .iter()
@@ -270,16 +290,6 @@ impl Config {
         }
     }
     pub fn engine(&self, _inbound: bool) -> &str { "voicekit" }
-    pub fn rhvoice_tts_supports(language: &str) -> bool {
-        let normalized = language.trim().to_ascii_lowercase().replace('_', "-");
-        if normalized == "pt-pt" {
-            return false;
-        }
-        matches!(
-            normalized.split('-').next().unwrap_or(""),
-            "ru" | "en" | "pt" | "uk" | "pl" | "ka" | "tt" | "ky" | "eo" | "mk" | "sq"
-        )
-    }
     pub fn voicekit_tts_supports(language: &str) -> bool {
         matches!(
             language
@@ -331,7 +341,7 @@ mod tests {
         cfg.save(&path).unwrap();
         let saved = Config::load(&path).unwrap();
         assert_eq!(saved.data["future"]["values"][1], 2);
-        assert_eq!(saved.data["config_version"].as_u64(), Some(11));
+        assert_eq!(saved.data["config_version"].as_u64(), Some(12));
     }
 
     #[test]
