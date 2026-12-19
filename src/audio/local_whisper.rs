@@ -202,6 +202,9 @@ impl LocalWhisper {
             .await?;
             let destination = model_path.clone();
             tokio::task::spawn_blocking(move || {
+                if destination.exists() {
+                    fs::remove_file(&destination)?;
+                }
                 stage.persist(destination).map(|_| ()).map_err(|e| e.error)
             })
             .await??;
