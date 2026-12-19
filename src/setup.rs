@@ -338,8 +338,18 @@ impl Environment {
                     .or_else(|| real.first().copied())
                     .cloned();
             }
-            // VRCLT no longer installs or auto-wires VB-CABLE. The user selects
-            // their Voicemeeter/virtual microphone and playback endpoints manually.
+            // Repair a missing saved playback endpoint, keeping working
+            // Windows and Voicemeeter choices untouched.
+            if !c.b("/outbound/text_only") && c.b("/outbound/voice_output") {
+                if self.current(false, c.s("/outbound/tts_device")).is_empty() {
+                    plan.out = self.outputs
+                        .iter()
+                        .find(|n| !self.default_output.is_empty() && matches_device(n, &self.default_output))
+                        .or_else(|| self.outputs.first())
+                        .cloned();
+                }
+            }
+            // VRCLT no longer installs or auto-wires VB-CABLE.
         }
         plan.osc = self.game && !self.game_open && self.needs_osc(c) && self.osc != Some(true);
         plan

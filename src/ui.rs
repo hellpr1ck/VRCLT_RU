@@ -827,12 +827,14 @@ impl Studio {
                 .selected_text(match translator.as_str() {
                     "google" => "Google Translate — без ключа",
                     "mymemory" => "MyMemory — без ключа",
+                    "libretranslate" => "LibreTranslate — бесплатный mirror",
                     "argos" => "Argos — офлайн",
                     _ => "Google Translate — без ключа",
                 })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut translator, "google".into(), "Google Translate — без ключа");
                     ui.selectable_value(&mut translator, "mymemory".into(), "MyMemory — без ключа");
+                    ui.selectable_value(&mut translator, "libretranslate".into(), "LibreTranslate — бесплатный mirror");
                     ui.selectable_value(&mut translator, "argos".into(), "Argos — офлайн");
                 });
         });
@@ -840,6 +842,7 @@ impl Studio {
         match translator.as_str() {
             "google" => hint(ui, "Без ключа. Используется неофициальный веб-интерфейс Google Translate; частые запросы могут ограничиваться."),
             "mymemory" => hint(ui, "Без ключа. Анонимный лимит — 5 000 символов в сутки."),
+            "libretranslate" => hint(ui, "Без ключа на публичном mirror; доступность и лимиты зависят от владельца. При сбое автоматически пробуются другие сервисы."),
             "argos" => hint(ui, "Полностью офлайн после установки Argos Translate и языковых моделей."),
             _ => {}
         }
@@ -857,7 +860,27 @@ impl Studio {
         });
         self.draft.data["tts"]["provider"] = tts.clone().into();
         if tts == "voicekit" {
-            hint(ui, "Бесплатно: 5 000 символов синтеза в месяц. Используется тот же ключ Voice Kit.");
+            hint(ui, "Бесплатный тариф Voice Kit: до 10 000 символов TTS и 30 минут STT в месяц. Голос выбирается ниже; тот же API-ключ.");
+            let mut voice = self.draft.s("/voicekit/voice").to_owned();
+            ui.horizontal(|ui| {
+                ui.label("Голос Voice Kit");
+                ComboBox::from_id_salt("voicekit-voice")
+                    .selected_text(match voice.as_str() {
+                        "preset_maksim" => "Максим (preset_maksim)",
+                        "preset_pavel" => "Павел (preset_pavel)",
+                        "preset_m01" => "Мужской 01 (preset_m01)",
+                        "preset_w01" => "Женский 01 (preset_w01)",
+                        _ => "Анна (preset_anna)",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut voice, "preset_anna".into(), "Анна (preset_anna)");
+                        ui.selectable_value(&mut voice, "preset_maksim".into(), "Максим (preset_maksim)");
+                        ui.selectable_value(&mut voice, "preset_pavel".into(), "Павел (preset_pavel)");
+                        ui.selectable_value(&mut voice, "preset_m01".into(), "Мужской 01 (preset_m01)");
+                        ui.selectable_value(&mut voice, "preset_w01".into(), "Женский 01 (preset_w01)");
+                    });
+            });
+            self.draft.data["voicekit"]["voice"] = voice.into();
         } else {
             hint(ui, "Нужен установленный голос RHVoice в Windows SAPI. Интернет не нужен.");
         }
@@ -1041,7 +1064,7 @@ impl Studio {
                     self.start(ctx);
                 }
                 if ui
-                    .button(l.t("설정", "Settings", "設定", "设置"))
+                    .button(l.t("서비스", "Services", "サービス", "服务"))
                     .clicked()
                 {
                     self.setup_page(1);

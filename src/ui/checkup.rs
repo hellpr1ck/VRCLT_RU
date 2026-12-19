@@ -543,14 +543,14 @@ impl Studio {
                         }
                     }
                     Fix::Sound => {
-                        ui.hyperlink_to(
+                        hint(
+                            ui,
                             l.t(
-                                "소리 설정 열기",
-                                "Open sound settings",
-                                "サウンド設定",
-                                "声音设置",
+                                "Voicemeeter Input을 출력으로 선택하고, VRChat 마이크에는 Voicemeeter Output을 지정하세요.",
+                                "Set Voicemeeter Input as the TTS output, then choose Voicemeeter Output as the VRChat microphone.",
+                                "Voicemeeter Input を TTS 出力にし、VRChat のマイクに Voicemeeter Output を選択してください。",
+                                "将 Voicemeeter Input 设为 TTS 输出，再将 Voicemeeter Output 选为 VRChat 麦克风。",
                             ),
-                            "ms-settings:sound",
                         );
                     }
                     _ => {}
