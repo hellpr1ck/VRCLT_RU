@@ -465,7 +465,9 @@ impl KokoroWorker {
             let _ = child.wait();
             return Err(error).context("Не удалось зарегистрировать процесс Kokoro для завершения");
         }
-        Self::from_child(child)
+        let mut worker = Self::from_child(child)?;
+        worker.synthesize("VRCLT is ready.")?;
+        Ok(worker)
     }
 
     fn from_child(mut child: Child) -> Result<Self> {
@@ -550,7 +552,9 @@ impl PiperWorker {
             let _ = child.wait();
             return Err(error).context("Не удалось зарегистрировать процесс Piper для завершения");
         }
-        Self::from_child(child, voice_id)
+        let mut worker = Self::from_child(child, voice_id)?;
+        worker.synthesize("VRCLT is ready.", 0)?;
+        Ok(worker)
     }
 
     fn from_child(mut child: Child, voice_id: String) -> Result<Self> {
