@@ -17,7 +17,7 @@ use std::{
 const KOKORO_MODEL_URL: &str =
     "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.int8.onnx";
 const KOKORO_MODEL_SHA256: &str =
-    "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478";
+    "ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c";
 const KOKORO_MODEL_FILE: &str = "kokoro-v1.0.int8.onnx";
 const KOKORO_MODEL_MAX: usize = 130 * 1024 * 1024;
 const KOKORO_PACKAGE_VERSION: &str = "0.6.1";
@@ -841,15 +841,6 @@ fn tts_root() -> Result<PathBuf> {
     let executable = std::env::current_exe().context("Не удалось определить путь к VRCLT.exe")?;
     Ok(executable.parent().context("Не найден каталог VRCLT.exe")?
         .join("data").join("models").join("tts"))
-}
-
-fn kokoro_model_path() -> Result<PathBuf> {
-    Ok(tts_root()?.join("kokoro").join(KOKORO_MODEL_FILE))
-}
-
-fn kokoro_voice_path(voice: &str) -> Result<PathBuf> {
-    ensure!(KOKORO_VOICES.iter().any(|item| item.id == voice), "Неизвестный голос Kokoro");
-    Ok(tts_root()?.join("kokoro").join(format!("{voice}.bin")))
 }
 
 fn kokoro_onnx_language(language_code: &str) -> Result<String> {
