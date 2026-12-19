@@ -507,7 +507,7 @@ pub(crate) fn frame_processor<'a>(
     Ok(move |frame: &mut [i16; FRAME]| -> Result<()> {
         let level = rms(frame);
         lane.level.store(level as u32, Ordering::Relaxed);
-        if !lane.translating {
+        if !lane.translating || !lane.pipeline_ready.load(Ordering::Acquire) {
             return Ok(());
         }
         let enabled = lane.speech_filter.load(Ordering::Relaxed);
