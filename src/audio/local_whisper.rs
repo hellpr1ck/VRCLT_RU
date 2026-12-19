@@ -130,32 +130,6 @@ impl Backend {
     }
 }
 
-pub struct LocalWhisper {
-    child: Mutex<Child>,
-    client: Client,
-    base_url: String,
-    inference_lock: AsyncMutex<()>,
-    backend: Backend,
-}
-
-#[derive(Clone, Debug)]
-pub struct Transcription {
-    pub text: String,
-    pub language: String,
-    pub confidence: Option<f64>,
-}
-
-impl Transcription {
-    /// Require both Russian as the most likely language and a reasonable
-    /// probability before the microphone channel is allowed to translate.
-    pub fn is_confident_russian(&self) -> bool {
-        self.language == "ru"
-            && self.confidence
-                .map(|probability| probability >= MIN_LANGUAGE_CONFIDENCE)
-                .unwrap_or(false)
-    }
-}
-
 impl LocalWhisper {
     /// Share one resident server between the selected CPU or CUDA backend.
     pub async fn shared(backend: Backend) -> Result<Arc<Self>> {
