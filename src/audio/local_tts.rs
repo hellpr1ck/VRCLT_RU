@@ -683,81 +683,55 @@ fn install_python_package(
     fs::create_dir_all(&stage)?;
     report_progress(progress, progress_stage, 0, None);
 
-    let candidates: &[(&str, &[&str])] = &[
-        ("python.exe", &[]),
-        ("python", &[]),
-        ("py.exe", &["-3"]),
-        ("py", &["-3"]),
-    ];
-    let mut last_error = String::new();
-    for (program, prefix) in candidates {
-        let mut command = Command::new(program);
-        command.args(*prefix)
-            .args([
-                "-m", "pip", "install",
-                "--disable-pip-version-check",
-                "--no-warn-script-location",
-                "--no-cache-dir",
-                "--only-binary=:all:",
-                "--progress-bar", "off",
-                "--target",
-            ])
-            .arg(&stage)
-            .arg(package_spec)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        hide_console(&mut command);
-        let mut child = match command.spawn() {
-            Ok(child) => child,
-            Err(error) => {
-                last_error = error.to_string();
-                continue;
-            }
-        };
-        if let Err(error) = crate::platform::assign_child_process(child.id()) {
-            let _ = child.kill();
-            let _ = child.wait();
-            last_error = format!("Не удалось зарегистрировать установщик: {error}");
-            continue;
-        }
-        let output = child.wait_with_output()
-            .context("Не удалось дождаться установки локального TTS")?;
-        if output.status.success()
-            && stage.join(package_dir).is_dir()
-            && stage.join("onnxruntime").is_dir()
-        {
-            if runtime.exists() {
-                fs::remove_dir_all(runtime)?;
-            }
-            fs::rename(&stage, runtime)
-                .context("Не удалось сохранить TTS runtime рядом с VRCLT.exe")?;
-            report_progress(progress, "Движок установлен", 1, Some(1));
-            return Ok(());
-        }
-        last_error = String::from_utf8_lossy(&output.stderr)
-            .lines()
-            .rev()
-            .take(8)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join("\\n");
-        if last_error.is_empty() {
-            last_error = String::from_utf8_lossy(&output.stdout)
-                .chars()
-                .rev()
-                .take(800)
-                .collect::<String>()
-                .chars()
-                .rev()
-                .collect();
-        }
+    let (program, prefix) = find_python_launcher()?;
+    let mut command = Command::new(program);
+    command.args(prefix)
+        .args([
+            "-m", "pip", "install",
+            "--disable-pip-version-check",
+            "--no-warn-script-location",
+            "--no-cache-dir",
+            "--only-binary=:all:",
+            "--progress-bar", "off",
+            "--target",
+        ])
+        .arg(&stage)
+        .arg(package_spec)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    hide_console(&mut command);
+    let mut child = command.spawn()
+        .with_context(|| format!("Не удалось запустить pip для {package_spec}"))?;
+    if let Err(error) = crate::platform::assign_child_process(child.id()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = fs::remove_dir_all(&stage);
+        return Err(error).context("Не удалось зарегистрировать установщик локального TTS");
     }
-    let _ = fs::remove_dir_all(&stage);
-    bail!(
-        "Не удалось установить {package_spec}. Для Kokoro нужен Python 3.10–3.13, для Piper — Python 3.9+. {last_error}"
-    )
+    let output = child.wait_with_output()
+        .context("Не удалось дождаться установки локального TTS")?;
+    if !output.status.success()
+        || !stage.join(package_dir).is_dir()
+        || !stage.join("onnxruntime").is_dir()
+    {
+        let details = String::from_utf8_lossy(&output.stderr);
+        let mut detail = details.lines().rev().take(10)
+            .collect::<Vec<_>>().into_iter().rev()
+            .collect::<Vec<_>>().join("\n");
+        if detail.is_empty() {
+            detail = String::from_utf8_lossy(&output.stdout)
+                .chars().rev().take(1000).collect::<String>().chars().rev().collect();
+        }
+        let _ = fs::remove_dir_all(&stage);
+        bail!("pip не установил {package_spec}. {detail}");
+    }
+    if runtime.exists() {
+        fs::remove_dir_all(runtime)?;
+    }
+    fs::rename(&stage, runtime)
+        .context("Не удалось сохранить TTS runtime рядом с VRCLT.exe")?;
+    report_progress(progress, "Движок установлен", 1, Some(1));
+    Ok(())
 }
 
 fn add_runtime_dll_paths(command: &mut Command, runtime: &Path) {
@@ -847,22 +821,26 @@ fn valid_voice_id(value: &str) -> bool {
 }
 
 fn find_python_launcher() -> Result<(String, Vec<String>)> {
-    for (program, args) in [
-        ("python.exe", Vec::<String>::new()),
-        ("python", Vec::new()),
-        ("py.exe", vec!["-3".into()]),
-        ("py", vec!["-3".into()]),
-    ] {
-        let mut command = Command::new(program);
-        command.args(&args).arg("--version").stdout(Stdio::null()).stderr(Stdio::null());
+    let mut candidates = Vec::<(String, Vec<String>)>::new();
+    for minor in (10..=13).rev() {
+        candidates.push(("py.exe".into(), vec![format!("-3.{minor}")]));
+        candidates.push(("py".into(), vec![format!("-3.{minor}")]));
+    }
+    candidates.push(("python.exe".into(), Vec::new()));
+    candidates.push(("python".into(), Vec::new()));
+
+    const CHECK: &str = "import sys, pip; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] < (3, 14) else 1)";
+    for (program, prefix) in candidates {
+        let mut command = Command::new(&program);
+        command.args(&prefix).args(["-c", CHECK])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         hide_console(&mut command);
-        if let Ok(status) = command.status() {
-            if status.success() {
-                return Ok((program.to_owned(), args));
-            }
+        if command.status().is_ok_and(|status| status.success()) {
+            return Ok((program, prefix));
         }
     }
-    bail!("Python 3.9+ не найден. Установи Python с pip и повтори установку голоса Piper.")
+    bail!("Python 3.10–3.13 с pip не найден. Установи одну из этих версий и повтори установку голоса.")
 }
 
 fn hide_console(command: &mut Command) {
