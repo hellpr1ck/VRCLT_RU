@@ -394,10 +394,7 @@ impl LocalWhisper {
             remove_stale_artifact(&model_marker)?;
             remove_stale_artifact(&model)?;
         } else if model_size_valid && !model_marker.is_file() {
-            let path = model.clone();
-            let valid = tokio::task::spawn_blocking(move || file_sha256(&path))
-                .await??
-                .eq_ignore_ascii_case(MODEL_SHA256);
+            let valid = file_sha256(&model)?.eq_ignore_ascii_case(MODEL_SHA256);
             if valid {
                 fs::write(&model_marker, b"ready")?;
             } else {
