@@ -927,7 +927,7 @@ impl Studio {
             };
             ui.colored_label(color, &self.whisper_status);
         }
-        hint(ui, "Модель около 78 МБ и CPU runtime около 9 МБ. Установка выполняется только по этой кнопке, а не при запуске перевода.");
+        hint(ui, "Файлы хранятся рядом с VRCLT.exe в data\\models\\whisper. Модель около 78 МБ, CPU runtime около 9 МБ. Установка выполняется только по этой кнопке.");
     }
     fn engine_form(&mut self, ui: &mut Ui, ctx: &Context) {
         let mut stt = self.draft.s("/stt/provider").to_owned();
