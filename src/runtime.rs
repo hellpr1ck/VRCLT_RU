@@ -334,6 +334,8 @@ pub struct Lane {
     pub phase: Mutex<Phase>,
     pub capture: Mutex<Phase>,
     pub issue: Mutex<String>,
+    pub provider_override: Arc<Mutex<Option<String>>>,
+    pub provider_status: Mutex<String>,
     pub audio_issue: Mutex<String>,
     pub output_issue: Mutex<String>,
     pub monitor_issue: Mutex<String>,
@@ -367,6 +369,8 @@ impl Lane {
             phase: Mutex::new(Phase::Listening),
             capture: Mutex::new(Phase::Opening),
             issue: Mutex::default(),
+            provider_override: Arc::new(Mutex::new(None)),
+            provider_status: Mutex::default(),
             audio_issue: Mutex::default(),
             output_issue: Mutex::default(),
             monitor_issue: Mutex::default(),
@@ -595,6 +599,7 @@ impl Route {
         ctx: egui::Context,
         echo: Arc<Mutex<Option<Instant>>>,
         captions: Option<watch::Sender<(String, String)>>,
+        provider_override: Arc<Mutex<Option<String>>>,
     ) -> Self {
         let AudioRoute {
             translating,
@@ -613,6 +618,7 @@ impl Route {
                 show_source: cfg.b("/osc/show_source"),
             }),
         );
+        lane.provider_override = provider_override;
         lane.partial_interval = Duration::from_secs_f64(if inbound {
             cfg.n("/audio/subtitle_partial_interval_sec", 0.15)
                 .clamp(0.05, 10.)
