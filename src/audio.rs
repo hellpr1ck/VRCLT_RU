@@ -16,7 +16,6 @@ use std::{
 use wasapi::*;
 pub mod mic_search;
 pub mod voice_sample;
-pub mod local_asr;
 pub mod local_whisper;
 mod source_gate;
 mod speech;
