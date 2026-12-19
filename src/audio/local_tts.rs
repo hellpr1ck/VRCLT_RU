@@ -1412,7 +1412,7 @@ mod tests {
     #[test]
     fn kokoro_catalog_contains_all_multilingual_voices_without_russian() {
         assert_eq!(KOKORO_VOICES.len(), 54);
-        let languages = kokoro_languages();
+        let languages = kokoro_languages(crate::labels::Lang::En);
         let codes = languages.iter().map(|(code, _)| *code).collect::<Vec<_>>();
         for required in ["en-GB", "en-US", "es", "fr", "hi", "it", "ja", "pt-BR", "zh"] {
             assert!(codes.contains(&required), "Missing Kokoro language {required}");
@@ -1421,7 +1421,50 @@ mod tests {
         for voice in KOKORO_VOICES {
             assert!(valid_voice_id(voice.id));
             assert!(kokoro_onnx_language(voice.language_code).is_ok());
+            assert!(!voice.voice_name_ru.trim().is_empty());
+            assert!(!voice.language_name_ru.trim().is_empty());
         }
+    }
+
+    #[test]
+    fn kokoro_catalog_localizes_languages_for_russian_interface() {
+        let languages = kokoro_languages(crate::labels::Lang::Ru);
+        assert!(languages.contains(&("en-US", "Английский (США)")));
+        assert!(languages.contains(&("en-GB", "Английский (Великобритания)")));
+        assert!(languages.contains(&("pt-BR", "Португальский (Бразилия)")));
+    }
+
+    #[test]
+    fn piper_voice_labels_are_localized() {
+        let voice = PiperVoiceInfo {
+            id: "en_US-lessac-medium".into(),
+            language_code: "en_US".into(),
+            language_name: "English (United States)".into(),
+            country_name: "United States".into(),
+            voice_name: "Lessac".into(),
+            quality: "medium".into(),
+            model_file: "voice.onnx".into(),
+            config_file: "voice.onnx.json".into(),
+            model_size: 1,
+            config_size: 1,
+            speakers: vec![(0, "Speaker 0".into())],
+        };
+        assert_eq!(
+            voice.language_label(crate::labels::Lang::Ru),
+            "Английский (США)"
+        );
+        assert_eq!(
+            voice.label(crate::labels::Lang::Ru),
+            "Лессак · среднее качество"
+        );
+        assert_eq!(
+            voice.label(crate::labels::Lang::En),
+            "Lessac · medium"
+        );
+        assert_eq!(
+            localized_speaker_name("Speaker 0", crate::labels::Lang::Ru),
+            "Спикер 0"
+        );
     }
 
     #[test]
