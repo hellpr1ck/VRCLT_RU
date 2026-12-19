@@ -321,7 +321,7 @@ pub struct Lane {
     pub inbound: bool,
     pub rate: usize,
     pub translating: bool,
-    /// Capture discards speech until all selected engines have finished warming up.
+    /// Speech frames are buffered separately until all selected engines have warmed up.
     pub pipeline_ready: AtomicBool,
     pub speech_filter: AtomicBool,
     pub level: AtomicU32,
