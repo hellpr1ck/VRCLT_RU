@@ -351,7 +351,7 @@ mod tests {
         assert_eq!(cfg.s("/translation/provider"), "google");
         assert!(cfg.data.get("gigachat").is_none());
         assert!(cfg.key("gigachat").is_empty());
-        assert_eq!(cfg.data["config_version"].as_u64(), Some(7));
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(9));
     }
 
     #[test]
@@ -367,7 +367,7 @@ mod tests {
 
             let cfg = Config::load(&path).unwrap();
             assert_eq!(cfg.s("/translation/provider"), "google");
-            assert_eq!(cfg.data["config_version"].as_u64(), Some(7));
+            assert_eq!(cfg.data["config_version"].as_u64(), Some(9));
         }
     }
 
