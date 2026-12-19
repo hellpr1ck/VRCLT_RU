@@ -420,6 +420,12 @@ impl LocalTts {
             }
             "piper" => {
                 ensure!(valid_voice_id(voice), "Некорректный идентификатор голоса Piper");
+                let target_base = language.trim().to_ascii_lowercase()
+                    .split(['-', '_']).next().unwrap_or("");
+                let voice_language = voice.split('-').next().unwrap_or("")
+                    .replace('_', "-").to_ascii_lowercase();
+                let voice_base = voice_language.split('-').next().unwrap_or("");
+                ensure!(target_base == voice_base, "Язык выбранного голоса Piper не совпадает с языком перевода");
                 let root = piper_voice_root()?;
                 let model = root.join(format!("{voice}.onnx"));
                 let config = root.join(format!("{voice}.onnx.json"));
