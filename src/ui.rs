@@ -910,7 +910,7 @@ impl Studio {
         use crate::audio::local_whisper::{Backend, LocalWhisper};
 
         let mut selected = self.draft.s("/stt/whisper_backend").to_owned();
-        let busy = self.running || self.whisper_install_rx.is_some();
+        let busy = self.running || self.install_rx.is_some();
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Движок");
@@ -933,8 +933,8 @@ impl Studio {
             if ui.add_enabled(!busy, Button::new(if cpu_installed { "Удалить CPU" } else { "Установить CPU" })).clicked() {
                 if cpu_installed {
                     match LocalWhisper::uninstall_backend(Backend::Cpu) {
-                        Ok(()) => self.whisper_status = "CPU-движок удалён.".into(),
-                        Err(error) => self.whisper_status = format!("Ошибка: {error:#}"),
+                        Ok(()) => self.install_status = "Whisper CPU удалён.".into(),
+                        Err(error) => self.install_status = format!("Ошибка: {error:#}"),
                     }
                 } else {
                     self.begin_whisper_install(Backend::Cpu);
@@ -946,8 +946,8 @@ impl Studio {
             if ui.add_enabled(!busy, Button::new(if cuda_installed { "Удалить CUDA" } else { "Установить CUDA · 702 МБ" })).clicked() {
                 if cuda_installed {
                     match LocalWhisper::uninstall_backend(Backend::Cuda) {
-                        Ok(()) => self.whisper_status = "CUDA-движок удалён.".into(),
-                        Err(error) => self.whisper_status = format!("Ошибка: {error:#}"),
+                        Ok(()) => self.install_status = "Whisper CUDA удалён.".into(),
+                        Err(error) => self.install_status = format!("Ошибка: {error:#}"),
                     }
                 } else {
                     self.begin_whisper_install(Backend::Cuda);
@@ -956,36 +956,300 @@ impl Studio {
         });
         if model_installed && ui.add_enabled(!busy, Button::new("Удалить все файлы Whisper")).clicked() {
             match LocalWhisper::uninstall() {
-                Ok(()) => self.whisper_status = "Whisper удалён.".into(),
-                Err(error) => self.whisper_status = format!("Ошибка: {error:#}"),
+                Ok(()) => self.install_status = "Whisper удалён.".into(),
+                Err(error) => self.install_status = format!("Ошибка: {error:#}"),
             }
         }
-        if let Some(backend) = self.whisper_install_backend {
-            ui.label(match backend {
-                Backend::Cpu => "Установка Whisper CPU...",
-                Backend::Cuda => "Установка Whisper CUDA...",
-            });
-            ctx.request_repaint_after(Duration::from_millis(250));
-        }
-        if !self.whisper_status.is_empty() {
+        self.install_progress_ui(ui, ctx);
+        if !self.install_status.is_empty() {
             ui.colored_label(
-                if self.whisper_status.starts_with("Ошибка") { ALERT } else { MUTE },
-                &self.whisper_status,
+                if self.install_status.starts_with("Ошибка") { ALERT } else { MUTE },
+                &self.install_status,
             );
         }
     }
 
-    fn begin_whisper_install(&mut self, backend: crate::audio::local_whisper::Backend) {
-        let (tx, rx) = mpsc::channel::<std::result::Result<(), String>>();
-        self.whisper_install_rx = Some(rx);
-        self.whisper_install_backend = Some(backend);
-        self.whisper_status.clear();
+    fn install_progress_ui(&self, ui: &mut Ui, ctx: &Context) {
+        if self.install_rx.is_none() {
+            return;
+        }
+        let progress = &self.install_progress;
+        ui.label(if progress.stage.is_empty() {
+            format!("Установка {}...", self.install_name)
+        } else {
+            progress.stage.clone()
+        });
+        if let Some(total) = progress.total.filter(|value| *value > 0) {
+            let ratio = (progress.downloaded as f64 / total as f64).clamp(0.0, 1.0) as f32;
+            let downloaded = progress.downloaded as f64 / 1_048_576.0;
+            let total_mb = total as f64 / 1_048_576.0;
+            ui.add(
+                ProgressBar::new(ratio)
+                    .show_percentage()
+                    .text(format!("{downloaded:.1} / {total_mb:.1} МБ")),
+            );
+        } else {
+            ui.add(ProgressBar::new(0.35).animate(true).text("Подготовка"));
+        }
+        ctx.request_repaint_after(Duration::from_millis(120));
+    }
+
+    fn begin_install<F, Fut>(&mut self, name: &str, install: F)
+    where
+        F: FnOnce(Sender<crate::audio::install::InstallProgress>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
+    {
+        if self.install_rx.is_some() {
+            return;
+        }
+        let (result_tx, result_rx) = mpsc::channel::<std::result::Result<(), String>>();
+        let (progress_tx, progress_rx) = mpsc::channel::<crate::audio::install::InstallProgress>();
+        self.install_rx = Some(result_rx);
+        self.install_progress_rx = Some(progress_rx);
+        self.install_progress = Default::default();
+        self.install_name = name.to_owned();
+        self.install_status.clear();
+
         self.rt.spawn(async move {
-            let result = crate::audio::local_whisper::LocalWhisper::install(backend)
+            let result = install(progress_tx).await.map_err(|error| format!("{error:#}"));
+            let _ = result_tx.send(result);
+        });
+    }
+
+    fn begin_whisper_install(&mut self, backend: crate::audio::local_whisper::Backend) {
+        self.begin_install(
+            match backend {
+                crate::audio::local_whisper::Backend::Cpu => "Whisper CPU",
+                crate::audio::local_whisper::Backend::Cuda => "Whisper CUDA",
+            },
+            move |progress| async move {
+                crate::audio::local_whisper::LocalWhisper::install(backend, Some(progress)).await
+            },
+        );
+    }
+
+    fn begin_kokoro_install(&mut self, voice: String) {
+        self.begin_install("Kokoro", move |progress| async move {
+            crate::audio::local_tts::install_kokoro_voice(&voice, Some(progress)).await
+        });
+    }
+
+    fn begin_piper_install(&mut self, voice: crate::audio::local_tts::PiperVoiceInfo) {
+        self.begin_install("Piper", move |progress| async move {
+            crate::audio::local_tts::install_piper_voice(&voice, Some(progress)).await
+        });
+    }
+
+    fn begin_piper_catalog_load(&mut self) {
+        if self.piper_catalog_rx.is_some() || !self.piper_catalog.is_empty() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.piper_catalog_rx = Some(rx);
+        self.piper_catalog_error.clear();
+        self.rt.spawn(async move {
+            let result = crate::audio::local_tts::load_piper_catalog()
                 .await
                 .map_err(|error| format!("{error:#}"));
             let _ = tx.send(result);
         });
+    }
+
+    fn kokoro_tts_controls(&mut self, ui: &mut Ui, ctx: &Context) {
+        use crate::audio::local_tts::{self, KOKORO_VOICES};
+
+        let languages = local_tts::kokoro_languages();
+        let mut language = self.draft.s("/tts/kokoro_language").to_owned();
+        if !languages.iter().any(|(code, _)| *code == language) {
+            language = "en-US".to_owned();
+        }
+        let voices = KOKORO_VOICES.iter()
+            .filter(|voice| voice.language_code == language)
+            .collect::<Vec<_>>();
+        let mut voice = self.draft.s("/tts/kokoro_voice").to_owned();
+        if !voices.iter().any(|item| item.id == voice) {
+            voice = voices.first().map(|item| item.id.to_string()).unwrap_or_default();
+        }
+
+        let busy = self.install_rx.is_some() || self.running;
+        ui.horizontal(|ui| {
+            ui.label("Доступные языки");
+            ComboBox::from_id_salt("kokoro-language")
+                .selected_text(languages.iter().find(|(code, _)| *code == language).map(|(_, name)| *name).unwrap_or("English (US)"))
+                .show_ui(ui, |ui| {
+                    for (code, name) in &languages {
+                        ui.selectable_value(&mut language, (*code).to_owned(), *name);
+                    }
+                });
+        });
+        let voices = KOKORO_VOICES.iter()
+            .filter(|item| item.language_code == language)
+            .collect::<Vec<_>>();
+        if !voices.iter().any(|item| item.id == voice) {
+            voice = voices.first().map(|item| item.id.to_string()).unwrap_or_default();
+        }
+        ui.horizontal(|ui| {
+            ui.label("Голос");
+            ComboBox::from_id_salt("kokoro-voice")
+                .selected_text(voices.iter().find(|item| item.id == voice).map(|item| item.voice_name).unwrap_or("Выбери голос"))
+                .show_ui(ui, |ui| {
+                    for item in &voices {
+                        ui.selectable_value(&mut voice, item.id.to_owned(), item.voice_name);
+                    }
+                });
+        });
+        self.draft.data["tts"]["kokoro_language"] = language.clone().into();
+        self.draft.data["tts"]["kokoro_voice"] = voice.clone().into();
+
+        let installed = local_tts::kokoro_voice_installed(&voice);
+        ui.horizontal(|ui| {
+            ui.label(if installed { "Голос установлен" } else { "Голос не установлен" });
+            if ui.add_enabled(!busy && !voice.is_empty(), Button::new(if installed { "Удалить голос" } else { "Установить выбранный голос" })).clicked() {
+                if installed {
+                    match local_tts::remove_kokoro_voice(&voice) {
+                        Ok(()) => self.install_status = "Голос Kokoro удалён.".into(),
+                        Err(error) => self.install_status = format!("Ошибка: {error:#}"),
+                    }
+                } else {
+                    self.begin_kokoro_install(voice.clone());
+                }
+            }
+        });
+        if ui.add_enabled(!busy, Button::new("Удалить все файлы Kokoro")).clicked() {
+            match local_tts::uninstall_kokoro() {
+                Ok(()) => self.install_status = "Kokoro удалён.".into(),
+                Err(error) => self.install_status = format!("Ошибка: {error:#}"),
+            }
+        }
+        self.install_progress_ui(ui, ctx);
+        if !self.install_status.is_empty() {
+            ui.colored_label(if self.install_status.starts_with("Ошибка") { ALERT } else { MUTE }, &self.install_status);
+        }
+    }
+
+    fn piper_tts_controls(&mut self, ui: &mut Ui, ctx: &Context) {
+        use crate::audio::local_tts::{self, PiperVoiceInfo};
+
+        self.begin_piper_catalog_load();
+        if let Some(rx) = &self.piper_catalog_rx {
+            match rx.try_recv() {
+                Ok(Ok(voices)) => {
+                    self.piper_catalog = voices;
+                    self.piper_catalog_rx = None;
+                }
+                Ok(Err(error)) => {
+                    self.piper_catalog_error = error;
+                    self.piper_catalog_rx = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.piper_catalog_error = "Не удалось получить каталог голосов Piper.".into();
+                    self.piper_catalog_rx = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    ui.label("Загрузка списка языков и голосов Piper...");
+                    ctx.request_repaint_after(Duration::from_millis(250));
+                }
+            }
+        }
+
+        if self.piper_catalog.is_empty() {
+            if !self.piper_catalog_error.is_empty() {
+                ui.colored_label(ALERT, &self.piper_catalog_error);
+            }
+            return;
+        }
+        let mut language = self.draft.s("/tts/piper_language").to_owned();
+        let mut languages = self.piper_catalog.iter()
+            .map(|voice| (voice.language_code.clone(), voice.language_name.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        languages.retain(|_, name| !name.to_ascii_lowercase().contains("russian"));
+        if !languages.contains_key(&language) {
+            language = languages.keys().next().cloned().unwrap_or_default();
+        }
+        let mut available = self.piper_catalog.iter()
+            .filter(|voice| voice.language_code == language)
+            .cloned()
+            .collect::<Vec<PiperVoiceInfo>>();
+        available.sort_by(|a, b| a.voice_name.cmp(&b.voice_name).then(a.quality.cmp(&b.quality)));
+        let mut voice_id = self.draft.s("/tts/piper_voice").to_owned();
+        if !available.iter().any(|voice| voice.id == voice_id) {
+            voice_id = available.first().map(|voice| voice.id.clone()).unwrap_or_default();
+        }
+
+        let busy = self.running || self.install_rx.is_some();
+        ui.horizontal(|ui| {
+            ui.label("Доступные языки");
+            let selected_name = languages.get(&language).map(String::as_str).unwrap_or("Выбери язык");
+            ComboBox::from_id_salt("piper-language")
+                .selected_text(selected_name)
+                .show_ui(ui, |ui| {
+                    for (code, name) in &languages {
+                        ui.selectable_value(&mut language, code.clone(), name);
+                    }
+                });
+        });
+        available = self.piper_catalog.iter()
+            .filter(|voice| voice.language_code == language)
+            .cloned()
+            .collect();
+        if !available.iter().any(|voice| voice.id == voice_id) {
+            voice_id = available.first().map(|voice| voice.id.clone()).unwrap_or_default();
+        }
+        ui.horizontal(|ui| {
+            ui.label("Голос");
+            let selected = available.iter().find(|voice| voice.id == voice_id)
+                .map(PiperVoiceInfo::label)
+                .unwrap_or_else(|| "Выбери голос".into());
+            ComboBox::from_id_salt("piper-voice")
+                .selected_text(selected)
+                .show_ui(ui, |ui| {
+                    for item in &available {
+                        ui.selectable_value(&mut voice_id, item.id.clone(), item.label());
+                    }
+                });
+        });
+        self.draft.data["tts"]["piper_language"] = language.clone().into();
+        self.draft.data["tts"]["piper_voice"] = voice_id.clone().into();
+
+        let selected = available.iter().find(|voice| voice.id == voice_id).cloned();
+        let installed = selected.as_ref().is_some_and(local_tts::piper_voice_installed);
+        ui.horizontal(|ui| {
+            ui.label(if installed { "Голос установлен" } else { "Голос не установлен" });
+            if ui.add_enabled(!busy && selected.is_some(), Button::new(if installed { "Удалить голос" } else { "Установить выбранный голос" })).clicked() {
+                if installed {
+                    match local_tts::remove_piper_voice(&voice_id) {
+                        Ok(()) => self.install_status = "Голос Piper удалён.".into(),
+                        Err(error) => self.install_status = format!("Ошибка: {error:#}"),
+                    }
+                } else if let Some(voice) = selected.clone() {
+                    self.begin_piper_install(voice);
+                }
+            }
+        });
+        if let Some(voice) = selected.as_ref().filter(|voice| !voice.speakers.is_empty()) {
+            let mut speaker = self.draft.n("/tts/piper_speaker", 0.0).max(0.0) as u32;
+            ui.horizontal(|ui| {
+                ui.label("Вариант голоса");
+                ComboBox::from_id_salt("piper-speaker")
+                    .selected_text(voice.speakers.iter().find(|item| item.0 == speaker).map(|item| item.1.as_str()).unwrap_or("По умолчанию"))
+                    .show_ui(ui, |ui| {
+                        for (id, name) in &voice.speakers {
+                            ui.selectable_value(&mut speaker, *id, name);
+                        }
+                    });
+            });
+            self.draft.data["tts"]["piper_speaker"] = speaker.into();
+        }
+        if ui.add_enabled(!busy, Button::new("Удалить все файлы Piper")).clicked() {
+            match local_tts::uninstall_piper() {
+                Ok(()) => self.install_status = "Piper удалён.".into(),
+                Err(error) => self.install_status = format!("Ошибка: {error:#}"),
+            }
+        }
+        self.install_progress_ui(ui, ctx);
+        if !self.install_status.is_empty() {
+            ui.colored_label(if self.install_status.starts_with("Ошибка") { ALERT } else { MUTE }, &self.install_status);
+        }
     }
 
     fn engine_form(&mut self, ui: &mut Ui, ctx: &Context) {
