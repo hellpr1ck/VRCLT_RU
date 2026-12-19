@@ -12,23 +12,6 @@ pub fn supports_target(_provider: &str, _code: &str) -> bool {
     true
 }
 
-/// Returns true for authentication or access failures that are not fixed by reconnecting.
-pub fn key_rejected(detail: &str) -> bool {
-    let lower = detail.to_ascii_lowercase();
-    [
-        "401",
-        "403",
-        "api key",
-        "invalid key",
-        "unauthorized",
-        "unauthenticated",
-        "forbidden",
-        "quota_exceeded",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle))
-}
-
 pub async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
     let needs_voicekit = cfg.s("/stt/provider") == "voicekit"
         || (speak && cfg.s("/tts/provider") == "voicekit");
