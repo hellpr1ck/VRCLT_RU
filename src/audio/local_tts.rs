@@ -21,6 +21,12 @@ const KOKORO_MODEL_SHA256: &str =
     "ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c";
 const KOKORO_MODEL_FILE: &str = "kokoro-v1.0.int8.onnx";
 const KOKORO_MODEL_SIZE: u64 = 114_119_327;
+const KOKORO_ZH_MODEL_URL: &str =
+    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.1-zh.int8.onnx";
+const KOKORO_ZH_MODEL_SHA256: &str =
+    "11751c087b4bbeed031e2b687b11dda698bd27ba0509472f960b57f835a999f7";
+const KOKORO_ZH_MODEL_FILE: &str = "kokoro-v1.1-zh.int8.onnx";
+const KOKORO_ZH_MODEL_SIZE: u64 = 114_120_125;
 const KOKORO_MODEL_MAX: usize = 130 * 1024 * 1024;
 const KOKORO_PACKAGE_VERSION: &str = "0.6.1";
 const KOKORO_VOICE_MAX: usize = 600 * 1024;
@@ -124,18 +130,37 @@ pub fn kokoro_languages() -> Vec<(&'static str, &'static str)> {
     languages.into_iter().collect()
 }
 
-pub fn kokoro_voice_installed(voice: &str) -> bool {
-    if !KOKORO_VOICES.iter().any(|item| item.id == voice) {
-        return false;
+fn kokoro_model_spec(language_code: &str) -> (&'static str, &'static str, &'static str, u64) {
+    if language_code == "zh" {
+        (
+            KOKORO_ZH_MODEL_URL,
+            KOKORO_ZH_MODEL_SHA256,
+            KOKORO_ZH_MODEL_FILE,
+            KOKORO_ZH_MODEL_SIZE,
+        )
+    } else {
+        (
+            KOKORO_MODEL_URL,
+            KOKORO_MODEL_SHA256,
+            KOKORO_MODEL_FILE,
+            KOKORO_MODEL_SIZE,
+        )
     }
+}
+
+pub fn kokoro_voice_installed(voice: &str) -> bool {
+    let Some(info) = KOKORO_VOICES.iter().find(|item| item.id == voice) else {
+        return false;
+    };
     let Ok(root) = tts_root() else { return false };
     let voice_path = root.join("kokoro").join(format!("{voice}.bin"));
-    let model_path = root.join("kokoro").join(KOKORO_MODEL_FILE);
+    let (_, _, model_file, model_size) = kokoro_model_spec(info.language_code);
+    let model_path = root.join("kokoro").join(model_file);
     let runtime = root.join("kokoro").join("runtime");
     voice_path.is_file()
         && fs::metadata(&voice_path).map(|m| m.len() == 522_240).unwrap_or(false)
         && model_path.is_file()
-        && fs::metadata(model_path).map(|m| m.len() == KOKORO_MODEL_SIZE).unwrap_or(false)
+        && fs::metadata(model_path).map(|m| m.len() == model_size).unwrap_or(false)
         && runtime.join("kokoro_onnx").is_dir()
         && runtime.join("onnxruntime").is_dir()
 }
@@ -154,24 +179,31 @@ pub async fn install_kokoro_voice(
     tokio::task::spawn_blocking(move || ensure_kokoro_runtime(&runtime_base, progress_stage.as_ref()))
         .await??;
 
-    let model_path = root.join(KOKORO_MODEL_FILE);
+    let (model_url, model_sha256, model_file, model_size) =
+        kokoro_model_spec(info.language_code);
+    let model_path = root.join(model_file);
     let model_valid = if model_path.is_file() {
         let path = model_path.clone();
+        let expected = model_sha256.to_owned();
         tokio::task::spawn_blocking(move || file_sha256(&path))
             .await??
-            .eq_ignore_ascii_case(KOKORO_MODEL_SHA256)
+            .eq_ignore_ascii_case(&expected)
     } else {
         false
     };
     if !model_valid {
         download_file(
-            KOKORO_MODEL_URL,
+            model_url,
             &model_path,
             KOKORO_MODEL_MAX,
-            Some(KOKORO_MODEL_SHA256),
-            Some(KOKORO_MODEL_SIZE),
+            Some(model_sha256),
+            Some(model_size),
             progress.as_ref(),
-            "Загрузка модели Kokoro",
+            if info.language_code == "zh" {
+                "Загрузка китайской модели Kokoro"
+            } else {
+                "Загрузка модели Kokoro"
+            },
         ).await?;
     }
     let voice_path = root.join(format!("{}.bin", info.id));
@@ -486,7 +518,8 @@ impl LocalTts {
                     return Ok(Self::Kokoro(worker));
                 }
                 let root = tts_root()?.join("kokoro");
-                let model = root.join(KOKORO_MODEL_FILE);
+                let (_, _, model_file, _) = kokoro_model_spec(info.language_code);
+                let model = root.join(model_file);
                 let voice_path = root.join(format!("{voice}.bin"));
                 let runtime = root.join("runtime");
                 ensure!(model.is_file() && voice_path.is_file() && runtime.join("kokoro_onnx").is_dir(),
