@@ -24,7 +24,10 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{runtime::Runtime, task::JoinHandle};
-use tray_icon::{MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{
+    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+    MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+};
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Live,
@@ -45,6 +48,7 @@ pub struct Studio {
     past_captions: [VecDeque<(Instant, Caption)>; 2],
     conversation_cleared_at: Option<Instant>,
     echo: Arc<Mutex<Option<Instant>>>,
+    provider_override: Arc<Mutex<Option<String>>>,
     events: Receiver<Action>,
     tx: Sender<Action>,
     osc: Option<JoinHandle<()>>,
@@ -87,12 +91,64 @@ impl Studio {
         let lang = cfg.lang(&platform::locale());
         apply_scripts(ctx, Scripts::of(&cfg, lang));
         let (tx, events) = mpsc::channel();
+
+        // The native tray menu is shown by the OS on right-click.
+        let menu = Menu::new();
+        let open_item = MenuItem::new(lang.t("Открыть VRCLT", "Open VRCLT", "", ""), true, None);
+        let settings_item = MenuItem::new(lang.t("Параметры", "Settings", "", ""), true, None);
+        let start_item = MenuItem::new(lang.t("Начать перевод", "Start translation", "", ""), true, None);
+        let stop_item = MenuItem::new(lang.t("Остановить перевод", "Stop translation", "", ""), true, None);
+        let quit_item = MenuItem::new(lang.t("Выйти", "Quit", "", ""), true, None);
+        let _ = menu.append(&open_item);
+        let _ = menu.append(&settings_item);
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let _ = menu.append(&start_item);
+        let _ = menu.append(&stop_item);
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let _ = menu.append(&quit_item);
+
+        let open_id = open_item.id().clone();
+        let settings_id = settings_item.id().clone();
+        let start_id = start_item.id().clone();
+        let stop_id = stop_item.id().clone();
+        let quit_id = quit_item.id().clone();
+        let menu_notify = tx.clone();
+        let menu_paint = ctx.clone();
+        MenuEvent::set_event_handler(Some(move |event| {
+            let action = if event.id == open_id {
+                Some(Action::Show)
+            } else if event.id == settings_id {
+                Some(Action::OpenSettings)
+            } else if event.id == start_id {
+                Some(Action::StartSession)
+            } else if event.id == stop_id {
+                Some(Action::StopSession)
+            } else if event.id == quit_id {
+                Some(Action::Quit)
+            } else {
+                None
+            };
+            if let Some(action) = action {
+                let quitting = matches!(&action, Action::Quit);
+                let _ = menu_notify.send(action);
+                if !quitting {
+                    menu_paint.send_viewport_cmd(ViewportCommand::Visible(true));
+                    menu_paint.send_viewport_cmd(ViewportCommand::Focus);
+                }
+                menu_paint.request_repaint();
+            }
+        }));
+
         let (notify, paint) = (tx.clone(), ctx.clone());
-        TrayIconEvent::set_event_handler(Some(move |e| {
+        TrayIconEvent::set_event_handler(Some(move |event| {
             if matches!(
-                e,
+                event,
                 TrayIconEvent::Click {
+                    button: MouseButton::Left,
                     button_state: MouseButtonState::Up,
+                    ..
+                } | TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
                     ..
                 }
             ) {
@@ -106,6 +162,7 @@ impl Studio {
             .ok()
             .and_then(|icon| {
                 TrayIconBuilder::new()
+                    .with_menu(Box::new(menu))
                     .with_icon(icon)
                     .with_tooltip("VRCLT")
                     .build()
@@ -132,6 +189,7 @@ impl Studio {
             past_captions: Default::default(),
             conversation_cleared_at: None,
             echo: Arc::default(),
+            provider_override: Arc::new(Mutex::new(None)),
             events,
             tx,
             osc: None,
@@ -231,9 +289,14 @@ impl Studio {
         if self.load_error {
             return false;
         }
+        let translation_provider_changed =
+            c.s("/translation/provider") != self.cfg.s("/translation/provider");
         match c.save(&self.path) {
             Ok(()) => {
                 self.cfg = c;
+                if translation_provider_changed {
+                    *self.provider_override.lock() = None;
+                }
                 self.error.clear();
                 true
             }
@@ -315,6 +378,21 @@ impl Studio {
         }
         true
     }
+    fn persist_translation_provider(&mut self) {
+        let Some(provider) = self.provider_override.lock().clone() else {
+            return;
+        };
+        if provider == self.cfg.s("/translation/provider") {
+            *self.provider_override.lock() = None;
+            return;
+        }
+        let mut next = self.cfg.clone();
+        next.data["translation"]["provider"] = provider.into();
+        if self.save(next) {
+            self.draft.data["translation"]["provider"] =
+                self.cfg.data["translation"]["provider"].clone();
+        }
+    }
     fn retire_route(&mut self, i: usize) {
         if let Some(route) = self.routes[i].take() {
             let lane = route.lane.clone();
@@ -332,6 +410,7 @@ impl Studio {
         }
     }
     fn stop(&mut self) {
+        self.persist_translation_provider();
         for i in 0..2 {
             self.retire_route(i);
         }
@@ -426,6 +505,7 @@ impl Studio {
                 ctx.clone(),
                 self.echo.clone(),
                 captions,
+                self.provider_override.clone(),
             ));
         }
         self.update_vr();
@@ -618,6 +698,7 @@ impl Studio {
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {
+                            self.stop();
                             self.exiting = true;
                             ctx.send_viewport_cmd(ViewportCommand::Close);
                         }
@@ -1064,7 +1145,7 @@ impl Studio {
                     self.start(ctx);
                 }
                 if ui
-                    .button(l.t("서비스", "Services", "サービス", "服务"))
+                    .button(l.t("Параметры", "Settings", "設定", "设置"))
                     .clicked()
                 {
                     self.setup_page(1);
@@ -1446,6 +1527,19 @@ impl Studio {
             .join(" ")
             .trim()
             .to_string();
+            let provider_status = lane.provider_status.lock().clone();
+            if !provider_status.is_empty() {
+                let color = if provider_status.starts_with("Используется")
+                    || provider_status.starts_with("Переключено")
+                    || provider_status.starts_with("Using")
+                    || provider_status.starts_with("Switched")
+                {
+                    MINT
+                } else {
+                    ALERT
+                };
+                ui.colored_label(color, provider_status);
+            }
             let network = lane.issue.lock().clone();
             if !audio.is_empty() || !network.is_empty() {
                 let (s, n) = if !audio.is_empty() {
@@ -1597,6 +1691,16 @@ impl eframe::App for Studio {
                 Action::Show => {
                     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(ViewportCommand::Focus);
+                }
+                Action::OpenSettings => self.setup_page(1),
+                Action::StopSession => {
+                    self.stop();
+                    self.start_vr(ctx);
+                }
+                Action::Quit => {
+                    self.stop();
+                    self.exiting = true;
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
                 Action::Hold(v) => {
                     if self.held != v {
