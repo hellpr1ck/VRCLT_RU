@@ -877,13 +877,19 @@ $s.Dispose()
             use std::os::windows::process::CommandExt;
             powershell.creation_flags(0x0800_0000);
         }
-        let status = powershell
+        let mut child = powershell
             .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
             .env("VRCLT_TTS_CULTURE", locale)
             .env("VRCLT_TTS_TEXT", &text_path)
             .env("VRCLT_TTS_WAV", &wav_path)
-            .output()
+            .spawn()
             .context("Не удалось запустить Windows SAPI")?;
+        if let Err(error) = crate::platform::assign_child_process(child.id()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error).context("Не удалось зарегистрировать PowerShell для корректного завершения");
+        }
+        let status = child.wait_with_output().context("Не удалось дождаться Windows SAPI")?;
         ensure!(
             status.status.success(),
             "RHVoice/SAPI: {}",
