@@ -551,7 +551,7 @@ async fn translate_libretranslate(
 }
 
 async fn translate_google(
-    client,
+    client: &Client,
     text: &str,
     source: &str,
     target: &str,
