@@ -1216,7 +1216,8 @@ impl Studio {
         if !languages.iter().any(|(code, _)| *code == language.as_str()) {
             language = "en-US".to_owned();
         }
-        let mut voice = self.draft.s("/tts/kokoro_voice").to_owned();
+        let previous_voice = self.draft.s("/tts/kokoro_voice").to_owned();
+        let mut voice = previous_voice.clone();
         let voices = KOKORO_VOICES.iter()
             .filter(|item| item.language_code == language)
             .collect::<Vec<_>>();
@@ -1268,6 +1269,9 @@ impl Studio {
         });
         self.draft.data["tts"]["kokoro_language"] = language.clone().into();
         self.draft.data["tts"]["kokoro_voice"] = voice.clone().into();
+        if voice != previous_voice {
+            self.install_status.clear();
+        }
 
         let installed = local_tts::kokoro_voice_installed(&voice);
         ui.horizontal_wrapped(|ui| {
@@ -1355,7 +1359,8 @@ impl Studio {
         available.sort_by(|a, b| {
             a.label(lang).cmp(&b.label(lang))
         });
-        let mut voice_id = self.draft.s("/tts/piper_voice").to_owned();
+        let previous_voice_id = self.draft.s("/tts/piper_voice").to_owned();
+        let mut voice_id = previous_voice_id.clone();
         if !available.iter().any(|voice| voice.id == voice_id) {
             voice_id = available.first().map(|voice| voice.id.clone()).unwrap_or_default();
         }
@@ -1403,6 +1408,9 @@ impl Studio {
         });
         self.draft.data["tts"]["piper_language"] = language.clone().into();
         self.draft.data["tts"]["piper_voice"] = voice_id.clone().into();
+        if voice_id != previous_voice_id {
+            self.install_status.clear();
+        }
 
         let selected = available.iter().find(|voice| voice.id == voice_id).cloned();
         let installed = selected.as_ref().is_some_and(local_tts::piper_voice_installed);
@@ -1419,7 +1427,7 @@ impl Studio {
             })).clicked() {
                 if installed {
                     match local_tts::remove_piper_voice(&voice_id) {
-                        Ok(()) => self.install_status = lang.t("Голос удалён.", "Voice removed.", "", "").into(),
+                        Ok(()) => self.install_status.clear(),
                         Err(error) => self.install_status = format!("{}: {error:#}", lang.t("Ошибка", "Error", "", "")),
                     }
                 } else if let Some(voice) = selected.clone() {
@@ -1572,7 +1580,8 @@ impl Studio {
         ui.add_space(8.);
         card(ui, |ui| {
             ui.label(bold(lang.t("3. Озвучка перевода", "3. Voice synthesis", "", ""), 17.));
-            let mut tts = self.draft.s("/tts/provider").to_owned();
+            let previous_tts = self.draft.s("/tts/provider").to_owned();
+            let mut tts = previous_tts.clone();
             ui.horizontal(|ui| {
                 
                 ComboBox::from_id_salt("tts-provider")
@@ -1588,6 +1597,9 @@ impl Studio {
                     });
             });
             self.draft.data["tts"]["provider"] = tts.clone().into();
+            if tts != previous_tts {
+                self.install_status.clear();
+            }
             match tts.as_str() {
                 "voicekit" => {
                     hint(ui, lang.t(
@@ -2304,7 +2316,21 @@ impl Studio {
         *self.draft.data.pointer_mut(path).unwrap() = value.into();
     }
     fn filter_form(&mut self, ui: &mut Ui, inbound: bool) {
-        self.check(ui, Config::speech_filter_path(inbound), self.lang.speech_filter());
+        let lang = self.lang;
+        let path = Config::speech_filter_path(inbound);
+        let mut enabled = self.draft.b(path);
+        let response = ui.checkbox(&mut enabled, lang.speech_filter());
+        if response.changed() {
+            if let Some(value) = self.draft.data.pointer_mut(path) {
+                *value = enabled.into();
+            }
+        }
+        response.on_hover_text(lang.t(
+            "Шумоподавление может ослаблять тихие согласные. Если пропадают начала слов, попробуйте выключить его.",
+            "Noise reduction may weaken quiet consonants. Disable it if word beginnings are missing.",
+            "",
+            ""
+        ));
     }
     fn toggle_lane(&mut self, i: usize, ctx: &Context) {
         let path = Config::switch_path(i == 1);
