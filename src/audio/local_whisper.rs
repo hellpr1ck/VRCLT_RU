@@ -170,10 +170,7 @@ impl LocalWhisper {
         {
             return Ok(false);
         }
-        let path = model.clone();
-        let digest = std::thread::spawn(move || file_sha256(&path))
-            .join()
-            .map_err(|_| anyhow::anyhow!("Проверка модели Whisper завершилась аварийно"))??;
+        let digest = file_sha256(&model)?;
         Ok(digest.eq_ignore_ascii_case(MODEL_SHA256))
     }
 
