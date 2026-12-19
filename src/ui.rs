@@ -365,11 +365,15 @@ impl Studio {
         let mut voicekit_required = false;
         for inbound in [false, true] {
             if !c.translation_active(inbound) { continue; }
-            let speaks = if inbound {
+            let target_language = c.s(Config::target_path(inbound));
+            let target_base = target_language.trim().to_ascii_lowercase()
+                .split(['-', '_']).next().unwrap_or("");
+            // Russian TTS is deliberately not offered by local Kokoro/Piper.
+            let speaks = (if inbound {
                 c.b("/inbound/play_audio")
             } else {
                 !c.b("/outbound/text_only") && c.b("/outbound/voice_output")
-            };
+            }) && target_base != "ru";
             let stt = c.s("/stt/provider");
             voicekit_required |= stt == "voicekit"
                 || (speaks && c.s("/tts/provider") == "voicekit");
@@ -381,17 +385,28 @@ impl Studio {
                     return Err((1, "Для локального Argos укажи исходный язык: русский или английский.".into()));
                 }
             }
-            if speaks
-                && c.s("/tts/provider") == "rhvoice"
-                && !Config::rhvoice_tts_supports(c.s(Config::target_path(inbound)))
-            {
-                return Err((1, "RHVoice не поддерживает выбранный язык. Выбери Voice Kit или отключи озвучку.".into()));
+            if speaks && matches!(c.s("/tts/provider"), "kokoro" | "piper") {
+                let (language, voice, installed) = if c.s("/tts/provider") == "kokoro" {
+                    let voice = c.s("/tts/kokoro_voice");
+                    (c.s("/tts/kokoro_language"), voice, crate::audio::local_tts::kokoro_voice_installed(voice))
+                } else {
+                    let voice = c.s("/tts/piper_voice");
+                    (c.s("/tts/piper_language"), voice, crate::audio::local_tts::piper_voice_installed_id(voice))
+                };
+                let voice_base = language.trim().to_ascii_lowercase()
+                    .split(['-', '_']).next().unwrap_or("");
+                if voice_base != target_base {
+                    return Err((1, format!("Выбранный голос {} не подходит для языка перевода {}. Выбери голос для этого языка.", c.s("/tts/provider"), target_language)));
+                }
+                if !installed {
+                    return Err((1, format!("Выбранный голос {} ещё не установлен. Установи его в разделе озвучки.", c.s("/tts/provider")));
+                }
             }
             if speaks
                 && c.s("/tts/provider") == "voicekit"
                 && !Config::voicekit_tts_supports(c.s(Config::target_path(inbound)))
             {
-                return Err((1, "Voice Kit TTS не поддерживает выбранный язык. Выбери RHVoice или отключи озвучку.".into()));
+                return Err((1, "Voice Kit TTS не поддерживает выбранный язык. Выбери Kokoro, Piper или отключи озвучку.".into()));
             }
         }
         if voicekit_required && c.key("voicekit").is_empty() {
