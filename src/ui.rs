@@ -1383,7 +1383,7 @@ impl Studio {
                 self.kokoro_tts_controls(ui, ctx);
             }
             _ => {
-                hint(ui, "Локальная озвучка. Русские голоса исключены. Для установки нужен Python 3.10–3.13 с pip.");
+                hint(ui, "Локальная озвучка. Русские голоса исключены. Для установки нужен Python 3.9–3.13 с pip.");
                 self.piper_tts_controls(ui, ctx);
             }
         }
