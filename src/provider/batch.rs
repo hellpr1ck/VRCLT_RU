@@ -22,7 +22,7 @@ const LIBRETRANSLATE: &str = "https://translate.lotigara.ru/translate";
 const SAMPLE_RATE: u32 = 16_000;
 const OUTPUT_RATE: u32 = 24_000;
 const MAX_UTTERANCE_SECONDS: usize = 20;
-const END_SILENCE: Duration = Duration::from_millis(300);
+const END_SILENCE: Duration = Duration::from_millis(550);
 static ARGOS_WORKER: OnceLock<Mutex<Weak<Mutex<ArgosWorker>>>> = OnceLock::new();
 
 struct ArgosWorker {
