@@ -251,6 +251,55 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
         None
     };
 
+    let local_tts = if speak && matches!(tts_provider, "kokoro" | "piper") {
+        let voice = if tts_provider == "kokoro" {
+            cfg.s("/tts/kokoro_voice")
+        } else {
+            cfg.s("/tts/piper_voice")
+        };
+        let speaker_id = cfg.n("/tts/piper_speaker", 0.0).max(0.0) as u32;
+        lane.phase(Phase::Connecting);
+        set_lane_status(
+            &lane,
+            if cfg.s("/ui/lang") == "en" {
+                "Loading local voice..."
+            } else {
+                "Загрузка локального голоса..."
+            },
+        );
+        match tokio::time::timeout(
+            Duration::from_secs(120),
+            crate::audio::local_tts::LocalTts::prepare(
+                tts_provider,
+                target_language,
+                voice,
+                speaker_id,
+            ),
+        )
+        .await
+        {
+            Ok(Ok(engine)) => {
+                *lane.provider_status.lock() = String::new();
+                Some(Arc::new(engine))
+            }
+            Ok(Err(error)) => {
+                *lane.provider_status.lock() = String::new();
+                *lane.issue.lock() = format!("TTS: {error:#}");
+                lane.phase(Phase::Stopped);
+                return;
+            }
+            Err(_) => {
+                *lane.provider_status.lock() = String::new();
+                *lane.issue.lock() =
+                    "Загрузка локального голоса превысила лимит ожидания 2 минуты.".into();
+                lane.phase(Phase::Stopped);
+                return;
+            }
+        }
+    } else {
+        None
+    };
+
     // Argos starts only when a real phrase reaches it as the primary or fallback
     // translator. The shared cache keeps its worker alive for reuse across phrases.
     // The session owns a lazy Argos slot. It remains alive across phrases,
