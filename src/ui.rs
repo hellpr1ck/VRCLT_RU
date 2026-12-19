@@ -81,6 +81,64 @@ pub struct Studio {
     hotkeys: Option<crate::hotkeys::Hotkeys>,
 }
 
+fn install_stage_label(stage: &str, lang: Lang) -> String {
+    use crate::audio::local_tts::localized_voice_name;
+
+    let kokoro_voice = stage.strip_prefix("Загрузка голоса Kokoro: ");
+    let piper_model = stage.strip_prefix("Загрузка Piper: ")
+        .and_then(|value| value.strip_suffix(" (модель)"));
+    let piper_config = stage.strip_prefix("Загрузка Piper: ")
+        .and_then(|value| value.strip_suffix(" (настройки)"));
+
+    if lang == Lang::Ru {
+        if let Some(name) = kokoro_voice {
+            return format!("Загрузка голоса Kokoro: {}", localized_voice_name(name, lang));
+        }
+        if let Some(name) = piper_model {
+            return format!("Загрузка модели Piper: {}", localized_voice_name(name, lang));
+        }
+        if let Some(name) = piper_config {
+            return format!("Загрузка настроек Piper: {}", localized_voice_name(name, lang));
+        }
+        return stage.to_owned();
+    }
+
+    if let Some(name) = kokoro_voice {
+        return format!("Downloading Kokoro voice: {name}");
+    }
+    if let Some(name) = piper_model {
+        return format!("Downloading Piper model: {name}");
+    }
+    if let Some(name) = piper_config {
+        return format!("Downloading Piper configuration: {name}");
+    }
+
+    match stage {
+        "Подготовка Kokoro" => "Preparing Kokoro".to_owned(),
+        "Подготовка Piper" => "Preparing Piper".to_owned(),
+        "Подготовка Whisper" => "Preparing Whisper".to_owned(),
+        "Загрузка модели Whisper" => "Downloading Whisper model".to_owned(),
+        "Загрузка Whisper CPU" => "Downloading Whisper CPU runtime".to_owned(),
+        "Загрузка Whisper CUDA" => "Downloading Whisper CUDA runtime".to_owned(),
+        "Распаковка движка Whisper" => "Extracting Whisper runtime".to_owned(),
+        "Проверка голоса Kokoro" => "Checking Kokoro voice".to_owned(),
+        "Проверка голоса Piper" => "Checking Piper voice".to_owned(),
+        "Голос Kokoro установлен" => "Kokoro voice installed".to_owned(),
+        "Голос Piper установлен" => "Piper voice installed".to_owned(),
+        "Проверка установленного Python-движка" => "Checking the installed Python engine".to_owned(),
+        "Движок установлен" => "Engine installed".to_owned(),
+        "Загрузка модели Kokoro" => "Downloading Kokoro model".to_owned(),
+        "Загрузка китайской модели Kokoro" => "Downloading Kokoro Chinese model".to_owned(),
+        "Установка движка Kokoro: поиск Python 3.10–3.13" => "Kokoro setup: locating Python 3.10–3.13".to_owned(),
+        "Установка движка Piper: поиск Python 3.9–3.13" => "Piper setup: locating Python 3.9–3.13".to_owned(),
+        "Установка движка Kokoro: загрузка библиотек через pip" => "Kokoro setup: installing Python packages with pip".to_owned(),
+        "Установка движка Piper: загрузка библиотек через pip" => "Piper setup: installing Python packages with pip".to_owned(),
+        _ if stage.starts_with("Установка движка Kokoro:") => "Installing Kokoro runtime".to_owned(),
+        _ if stage.starts_with("Установка движка Piper:") => "Installing Piper runtime".to_owned(),
+        _ => stage.to_owned(),
+    }
+}
+
 fn duration_label(duration: Duration) -> String {
     let seconds = duration.as_secs();
     if seconds >= 3600 {
@@ -1021,7 +1079,7 @@ impl Studio {
         let stage = if progress.stage.is_empty() {
             format!("{} {}", lang.t("Установка", "Installing", "", ""), self.install_name)
         } else {
-            progress.stage.clone()
+            install_stage_label(&progress.stage, lang)
         };
         let elapsed = started.elapsed();
         let elapsed_label = duration_label(elapsed);
@@ -2342,8 +2400,16 @@ impl eframe::App for Studio {
             self.install_progress_sample_at = None;
             self.install_speed_bytes_per_sec = 0.0;
             self.install_status = match result {
-                Ok(()) => format!("{}: установлено.", self.install_name),
-                Err(error) => format!("Ошибка установки {}: {error}", self.install_name),
+                Ok(()) => format!(
+                    "{}: {}.",
+                    self.install_name,
+                    self.lang.t("установлено", "installed", "", "")
+                ),
+                Err(error) => format!(
+                    "{} {}: {error}",
+                    self.lang.t("Ошибка установки", "Installation failed for", "", ""),
+                    self.install_name
+                ),
             };
             self.install_name.clear();
         }
