@@ -41,7 +41,7 @@ impl ArgosWorker {
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
-                command.creation_flags(0x0800_0000);
+                command.creation_flags(0x0800_0000 | 0x0000_4000);
             }
             if launcher {
                 command.args(["-3", "-u", "-c", SCRIPT]);
