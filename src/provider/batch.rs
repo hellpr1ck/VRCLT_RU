@@ -23,7 +23,8 @@ const SAMPLE_RATE: u32 = 16_000;
 const OUTPUT_RATE: u32 = 24_000;
 const MAX_UTTERANCE_SECONDS: usize = 20;
 const END_SILENCE: Duration = Duration::from_millis(550);
-static ARGOS_WORKER: OnceLock<Mutex<Option<Arc<Mutex<ArgosWorker>>>>> = OnceLock::new();
+static ARGOS_WORKER: OnceLock<Mutex<Weak<Mutex<ArgosWorker>>>> = OnceLock::new();
+type ArgosSession = Arc<Mutex<Option<Arc<Mutex<ArgosWorker>>>>>;
 
 struct ArgosWorker {
     child: Child,
@@ -165,14 +166,29 @@ impl Drop for ArgosWorker {
 }
 
 fn shared_argos_worker() -> Result<Arc<Mutex<ArgosWorker>>> {
-    let cache = ARGOS_WORKER.get_or_init(|| Mutex::new(None));
+    let cache = ARGOS_WORKER.get_or_init(|| Mutex::new(Weak::new()));
     let mut cached = cache.lock();
-    if let Some(worker) = cached.as_ref() {
-        return Ok(worker.clone());
+    if let Some(worker) = cached.upgrade() {
+        return Ok(worker);
     }
     let worker = Arc::new(Mutex::new(ArgosWorker::start()?));
-    *cached = Some(worker.clone());
+    *cached = Arc::downgrade(&worker);
     Ok(worker)
+}
+
+async fn session_argos_worker(session: ArgosSession) -> Result<Arc<Mutex<ArgosWorker>>> {
+    if let Some(worker) = session.lock().as_ref().cloned() {
+        return Ok(worker);
+    }
+
+    let worker = tokio::task::spawn_blocking(shared_argos_worker).await??;
+    let mut cached = session.lock();
+    if let Some(existing) = cached.as_ref() {
+        Ok(existing.clone())
+    } else {
+        *cached = Some(worker.clone());
+        Ok(worker)
+    }
 }
 
 fn set_lane_status(lane: &Lane, message: impl Into<String>) {
@@ -237,7 +253,9 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
 
     // Argos starts only when a real phrase reaches it as the primary or fallback
     // translator. The shared cache keeps its worker alive for reuse across phrases.
-    let local_argos: Option<Arc<Mutex<ArgosWorker>>> = None;
+    // The session owns a lazy Argos slot. It remains alive across phrases,
+    // but is dropped (and its Python child stopped) when this route stops.
+    let local_argos: ArgosSession = Arc::new(Mutex::new(None));
 
     let client = match Client::builder()
         .connect_timeout(Duration::from_secs(8))
@@ -349,7 +367,7 @@ async fn process_utterance(
     voicekit_key: &str,
     pcm: &[u8],
     speak: bool,
-    local_argos: Option<Arc<Mutex<ArgosWorker>>>,
+    local_argos: ArgosSession,
     local_whisper: Option<Arc<crate::audio::local_whisper::LocalWhisper>>,
     local_tts: Option<Arc<crate::audio::local_tts::LocalTts>>,
 ) -> Result<()> {
@@ -626,15 +644,12 @@ async fn translate(
 }
 
 async fn translate_local_argos_fallback(
-    worker: Option<Arc<Mutex<ArgosWorker>>>,
+    session: ArgosSession,
     text: &str,
     source: &str,
     target: &str,
 ) -> Result<String> {
-    let worker = match worker {
-        Some(worker) => worker,
-        None => tokio::task::spawn_blocking(shared_argos_worker).await??,
-    };
+    let worker = session_argos_worker(session).await?;
     // "auto" is only used for incoming cloud-detected speech. The local backup
     // uses the configured default source language (English) for Argos RU/EN pairs.
     let local_source = if source.trim().eq_ignore_ascii_case("auto") {
