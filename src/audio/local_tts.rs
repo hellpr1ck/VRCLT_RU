@@ -483,7 +483,14 @@ impl KokoroWorker {
             let _ = child.wait();
             bail!("Kokoro завершился до загрузки модели");
         }
-        let ready: Value = serde_json::from_str(&line).context("Kokoro вернул некорректный статус запуска")?;
+        let ready: Value = match serde_json::from_str(&line) {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error).context("Kokoro вернул некорректный статус запуска");
+            }
+        };
         if !ready["ready"].as_bool().unwrap_or(false) {
             let detail = ready["error"].as_str().unwrap_or("Не удалось загрузить голос Kokoro");
             let _ = child.kill();
@@ -527,11 +534,10 @@ struct PiperWorker {
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
-    voice_id: String,
 }
 
 impl PiperWorker {
-    fn start(voice_id: String, model: PathBuf, config: PathBuf, runtime: PathBuf) -> Result<Self> {
+    fn start(model: PathBuf, config: PathBuf, runtime: PathBuf) -> Result<Self> {
         const SCRIPT: &str = include_str!("piper_worker.py");
         let (program, prefix) = find_python_launcher()?;
         let mut command = Command::new(program);
@@ -552,12 +558,12 @@ impl PiperWorker {
             let _ = child.wait();
             return Err(error).context("Не удалось зарегистрировать процесс Piper для завершения");
         }
-        let mut worker = Self::from_child(child, voice_id)?;
+        let mut worker = Self::from_child(child)?;
         worker.synthesize("VRCLT is ready.", 0)?;
         Ok(worker)
     }
 
-    fn from_child(mut child: Child, voice_id: String) -> Result<Self> {
+    fn from_child(mut child: Child) -> Result<Self> {
         let (Some(input), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             let _ = child.kill();
             let _ = child.wait();
@@ -578,14 +584,21 @@ impl PiperWorker {
             let _ = child.wait();
             bail!("Piper завершился до загрузки голоса");
         }
-        let ready: Value = serde_json::from_str(&line).context("Piper вернул некорректный статус запуска")?;
+        let ready: Value = match serde_json::from_str(&line) {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error).context("Piper вернул некорректный статус запуска");
+            }
+        };
         if !ready["ready"].as_bool().unwrap_or(false) {
             let detail = ready["error"].as_str().unwrap_or("Не удалось загрузить голос Piper");
             let _ = child.kill();
             let _ = child.wait();
             bail!("Piper: {detail}");
         }
-        Ok(Self { child, input, output, voice_id })
+        Ok(Self { child, input, output })
     }
 
     fn synthesize(&mut self, text: &str, speaker_id: u32) -> Result<Vec<u8>> {
@@ -630,8 +643,7 @@ async fn shared_piper_worker(
     let runtime = tts_root()?.join("piper").join("runtime");
     ensure!(runtime.join("piper_tts").is_dir() && runtime.join("onnxruntime").is_dir(),
         "Движок Piper не установлен. Установи голос заново из настроек озвучки.");
-    let id = voice_id.clone();
-    let worker = tokio::task::spawn_blocking(move || PiperWorker::start(id, model, config, runtime)).await??;
+    let worker = tokio::task::spawn_blocking(move || PiperWorker::start(model, config, runtime)).await??;
     let worker = Arc::new(Mutex::new(worker));
     cache.lock().insert(voice_id, Arc::downgrade(&worker));
     Ok(worker)
