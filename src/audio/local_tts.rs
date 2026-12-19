@@ -595,6 +595,8 @@ impl KokoroWorker {
             .arg(&voice_id)
             .arg(&language)
             .env("PYTHONPATH", &runtime)
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONUTF8", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
