@@ -163,6 +163,11 @@ fn shared_argos_worker() -> Result<Arc<Mutex<ArgosWorker>>> {
     Ok(worker)
 }
 
+fn set_lane_status(lane: &Lane, message: impl Into<String>) {
+    *lane.provider_status.lock() = message.into();
+    lane.repaint();
+}
+
 pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
     let stt_provider = cfg.s("/stt/provider");
     let tts_provider = cfg.s("/tts/provider");
@@ -181,25 +186,57 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
             lane.phase(Phase::Stopped);
             return;
         }
+        let english = cfg.s("/ui/lang") == "en";
         lane.phase(Phase::Connecting);
-        match crate::audio::local_asr::LocalAsr::install(&language).await {
-            Ok(_) => match tokio::task::spawn_blocking(move || {
-                crate::audio::local_asr::LocalAsr::open(&language)
-            }).await {
-                Ok(Ok(asr)) => Some(Arc::new(asr)),
-                Ok(Err(error)) => {
-                    *lane.issue.lock() = format!("Vosk: {error:#}");
-                    lane.phase(Phase::Stopped);
-                    return;
-                }
-                Err(error) => {
-                    *lane.issue.lock() = format!("Vosk: {error}");
-                    lane.phase(Phase::Stopped);
-                    return;
-                }
+        set_lane_status(
+            &lane,
+            if english {
+                "Installing the local Vosk model (first run may download files)..."
+            } else {
+                "Установка локальной модели Vosk (при первом запуске скачиваются файлы)..."
             },
-            Err(error) => {
+        );
+        match tokio::time::timeout(
+            Duration::from_secs(600),
+            crate::audio::local_asr::LocalAsr::install(&language),
+        )
+        .await
+        {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                *lane.provider_status.lock() = String::new();
                 *lane.issue.lock() = format!("Не удалось установить Vosk: {error:#}");
+                lane.phase(Phase::Stopped);
+                return;
+            }
+            Err(_) => {
+                *lane.provider_status.lock() = String::new();
+                *lane.issue.lock() =
+                    "Установка Vosk не завершилась за 10 минут. Проверь подключение и повтори запуск.".into();
+                lane.phase(Phase::Stopped);
+                return;
+            }
+        }
+        set_lane_status(
+            &lane,
+            if english { "Loading the Vosk recognition model..." } else { "Загрузка модели распознавания Vosk..." },
+        );
+        let open_language = language.clone();
+        match tokio::task::spawn_blocking(move || {
+            crate::audio::local_asr::LocalAsr::open(&open_language)
+        })
+        .await
+        {
+            Ok(Ok(asr)) => Some(Arc::new(asr)),
+            Ok(Err(error)) => {
+                *lane.provider_status.lock() = String::new();
+                *lane.issue.lock() = format!("Vosk: {error:#}");
+                lane.phase(Phase::Stopped);
+                return;
+            }
+            Err(error) => {
+                *lane.provider_status.lock() = String::new();
+                *lane.issue.lock() = format!("Vosk: {error}");
                 lane.phase(Phase::Stopped);
                 return;
             }
@@ -225,10 +262,34 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
         || (!lane.inbound && stt_provider == "vosk");
     let local_whisper = if needs_whisper {
         lane.phase(Phase::Connecting);
-        match crate::audio::local_whisper::LocalWhisper::shared().await {
-            Ok(whisper) => Some(whisper),
-            Err(error) => {
+        set_lane_status(
+            &lane,
+            if cfg.s("/ui/lang") == "en" {
+                "Preparing Whisper tiny: checking/downloading the ~78 MB model on first run..."
+            } else {
+                "Подготовка Whisper tiny: проверка/загрузка модели около 78 МБ при первом запуске..."
+            },
+        );
+        match tokio::time::timeout(
+            Duration::from_secs(600),
+            crate::audio::local_whisper::LocalWhisper::shared(),
+        )
+        .await
+        {
+            Ok(Ok(whisper)) => {
+                *lane.provider_status.lock() = String::new();
+                Some(whisper)
+            }
+            Ok(Err(error)) => {
+                *lane.provider_status.lock() = String::new();
                 *lane.issue.lock() = format!("Whisper: {error:#}");
+                lane.phase(Phase::Stopped);
+                return;
+            }
+            Err(_) => {
+                *lane.provider_status.lock() = String::new();
+                *lane.issue.lock() =
+                    "Whisper не запустился за 10 минут. Проверь загрузку модели и повтори запуск.".into();
                 lane.phase(Phase::Stopped);
                 return;
             }
