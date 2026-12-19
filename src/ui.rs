@@ -49,6 +49,9 @@ pub struct Studio {
     conversation_cleared_at: Option<Instant>,
     echo: Arc<Mutex<Option<Instant>>>,
     provider_override: Arc<Mutex<Option<String>>>,
+    whisper_install_rx: Option<Receiver<std::result::Result<(), String>>>,
+    whisper_installed: bool,
+    whisper_status: String,
     events: Receiver<Action>,
     tx: Sender<Action>,
     osc: Option<JoinHandle<()>>,
@@ -192,6 +195,9 @@ impl Studio {
             conversation_cleared_at: None,
             echo: Arc::default(),
             provider_override: Arc::new(Mutex::new(None)),
+            whisper_install_rx: None,
+            whisper_installed: crate::audio::local_whisper::LocalWhisper::is_installed().unwrap_or(false),
+            whisper_status: String::new(),
             events,
             tx,
             osc: None,
@@ -774,7 +780,7 @@ impl Studio {
         ui.add_space(4.);
         match n {
             0 => self.profile_form(ui),
-            1 => self.engine_form(ui),
+            1 => self.engine_form(ui, ctx),
             _ => self.audio_form(ui, ctx),
         }
         ui.add_space(10.);
