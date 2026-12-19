@@ -21,13 +21,30 @@ pub fn register_console(cc: &eframe::CreationContext<'_>) {
 }
 pub fn wake_console(ctx: &Context) {
     ctx.request_repaint();
-    // Winit defers normal redraw requests for a hidden window. Pump the queued VR
-    // action on the console's thread without making the window visible or active.
+    // A hidden/minimized eframe viewport may be asleep. Queue a harmless native
+    // message so the winit message pump wakes and can consume the pending action.
     if let Some(raw) = ctx.data(|d| d.get_temp::<isize>(console_window_id())) {
         let hwnd = raw as HWND;
         unsafe {
-            if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
-                PostMessageW(hwnd, WM_PAINT, 0, 0);
+            if IsWindow(hwnd) != 0 {
+                PostMessageW(hwnd, WM_NULL, 0, 0);
+                if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+                    PostMessageW(hwnd, WM_PAINT, 0, 0);
+                }
+            }
+        }
+    }
+}
+pub fn restore_console(ctx: &Context) {
+    ctx.request_repaint();
+    if let Some(raw) = ctx.data(|d| d.get_temp::<isize>(console_window_id())) {
+        let hwnd = raw as HWND;
+        unsafe {
+            if IsWindow(hwnd) != 0 {
+                // Restore also shows a window hidden by the close-to-tray action.
+                ShowWindow(hwnd, SW_RESTORE);
+                SetForegroundWindow(hwnd);
+                PostMessageW(hwnd, WM_NULL, 0, 0);
             }
         }
     }
