@@ -300,11 +300,38 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
         None
     };
 
-    // Argos starts only when a real phrase reaches it as the primary or fallback
-    // translator. The shared cache keeps its worker alive for reuse across phrases.
-    // The session owns a lazy Argos slot. It remains alive across phrases,
-    // but is dropped (and its Python child stopped) when this route stops.
+    // Argos is prewarmed only when explicitly selected as the primary translator.
+    // With cloud translators it remains lazy and starts only if a real phrase
+    // reaches it as a fallback.
     let local_argos: ArgosSession = Arc::new(Mutex::new(None));
+    if cfg.s("/translation/provider") == "argos" {
+        set_lane_status(
+            &lane,
+            if cfg.s("/ui/lang") == "en" {
+                "Loading Argos..."
+            } else {
+                "Запуск Argos..."
+            },
+        );
+        match tokio::task::spawn_blocking(shared_argos_worker).await {
+            Ok(Ok(worker)) => {
+                *local_argos.lock() = Some(worker);
+                *lane.provider_status.lock() = String::new();
+            }
+            Ok(Err(error)) => {
+                *lane.provider_status.lock() = String::new();
+                *lane.issue.lock() = format!("Argos: {error:#}");
+                lane.phase(Phase::Stopped);
+                return;
+            }
+            Err(error) => {
+                *lane.provider_status.lock() = String::new();
+                *lane.issue.lock() = format!("Argos: {error}");
+                lane.phase(Phase::Stopped);
+                return;
+            }
+        }
+    }
 
     let client = match Client::builder()
         .connect_timeout(Duration::from_secs(8))
