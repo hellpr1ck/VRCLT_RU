@@ -249,6 +249,12 @@ impl LocalWhisper {
                 let old = stage_dir.clone();
                 tokio::task::spawn_blocking(move || fs::remove_dir_all(old)).await??;
             }
+            report_progress(
+                progress.as_ref(),
+                "Распаковка движка Whisper",
+                0,
+                None,
+            );
             let archive_path = archive.path().to_path_buf();
             let stage_target = stage_dir.clone();
             tokio::task::spawn_blocking(move || {
