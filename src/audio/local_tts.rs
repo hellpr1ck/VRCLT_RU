@@ -546,15 +546,7 @@ impl PiperWorker {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let capi = runtime.join("onnxruntime").join("capi");
-        let piper = runtime.join("piper_tts");
-        let inherited_path = std::env::var_os("PATH").unwrap_or_default();
-        let mut paths = std::env::split_paths(&inherited_path).collect::<Vec<_>>();
-        paths.insert(0, capi);
-        paths.insert(0, piper);
-        if let Ok(value) = std::env::join_paths(paths) {
-            command.env("PATH", value);
-        }
+        add_runtime_dll_paths(&mut command, &runtime);
         hide_console(&mut command);
         let child = command.spawn().context("Не удалось запустить локальный Piper. Проверь Python и установленные компоненты.")?;
         if let Err(error) = crate::platform::assign_child_process(child.id()) {
@@ -646,17 +638,51 @@ async fn shared_piper_worker(
     Ok(worker)
 }
 
+fn ensure_kokoro_runtime(root: &Path, progress: Option<&Sender<InstallProgress>>) -> Result<()> {
+    let runtime = root.join("kokoro").join("runtime");
+    if runtime.join("kokoro_onnx").is_dir() && runtime.join("onnxruntime").is_dir() {
+        return Ok(());
+    }
+    install_python_package(
+        &root.join("kokoro"),
+        &runtime,
+        "kokoro_onnx",
+        &format!("kokoro-onnx=={KOKORO_PACKAGE_VERSION}"),
+        progress,
+        "Установка движка Kokoro",
+    )
+}
+
 fn ensure_piper_runtime(root: &Path, progress: Option<&Sender<InstallProgress>>) -> Result<()> {
     let runtime = root.join("piper").join("runtime");
     if runtime.join("piper_tts").is_dir() && runtime.join("onnxruntime").is_dir() {
         return Ok(());
     }
-    let stage = root.join("piper").join("runtime.installing");
+    install_python_package(
+        &root.join("piper"),
+        &runtime,
+        "piper_tts",
+        &format!("piper-tts=={PIPER_PACKAGE_VERSION}"),
+        progress,
+        "Установка движка Piper",
+    )
+}
+
+fn install_python_package(
+    base: &Path,
+    runtime: &Path,
+    package_dir: &str,
+    package_spec: &str,
+    progress: Option<&Sender<InstallProgress>>,
+    progress_stage: &str,
+) -> Result<()> {
+    fs::create_dir_all(base)?;
+    let stage = base.join("runtime.installing");
     if stage.exists() {
         fs::remove_dir_all(&stage)?;
     }
     fs::create_dir_all(&stage)?;
-    report_progress(progress, "Установка локального движка Piper", 0, None);
+    report_progress(progress, progress_stage, 0, None);
 
     let candidates: &[(&str, &[&str])] = &[
         ("python.exe", &[]),
@@ -678,7 +704,7 @@ fn ensure_piper_runtime(root: &Path, progress: Option<&Sender<InstallProgress>>)
                 "--target",
             ])
             .arg(&stage)
-            .arg(format!("piper-tts=={PIPER_PACKAGE_VERSION}"))
+            .arg(package_spec)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         hide_console(&mut command);
@@ -692,29 +718,58 @@ fn ensure_piper_runtime(root: &Path, progress: Option<&Sender<InstallProgress>>)
         if let Err(error) = crate::platform::assign_child_process(child.id()) {
             let _ = child.kill();
             let _ = child.wait();
-            last_error = format!("Не удалось зарегистрировать установщик Piper: {error}");
+            last_error = format!("Не удалось зарегистрировать установщик: {error}");
             continue;
         }
-        let output = child.wait_with_output().context("Не удалось дождаться установки Piper")?;
+        let output = child.wait_with_output()
+            .context("Не удалось дождаться установки локального TTS")?;
         if output.status.success()
-            && stage.join("piper_tts").is_dir()
+            && stage.join(package_dir).is_dir()
             && stage.join("onnxruntime").is_dir()
         {
             if runtime.exists() {
-                fs::remove_dir_all(&runtime)?;
+                fs::remove_dir_all(runtime)?;
             }
-            fs::rename(&stage, &runtime).context("Не удалось сохранить движок Piper рядом с VRCLT.exe")?;
-            report_progress(progress, "Движок Piper установлен", 1, Some(1));
+            fs::rename(&stage, runtime)
+                .context("Не удалось сохранить TTS runtime рядом с VRCLT.exe")?;
+            report_progress(progress, "Движок установлен", 1, Some(1));
             return Ok(());
         }
-        let details = String::from_utf8_lossy(&output.stderr);
-        last_error = details.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+        last_error = String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .rev()
+            .take(8)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\\n");
         if last_error.is_empty() {
-            last_error = String::from_utf8_lossy(&output.stdout).chars().rev().take(800).collect::<String>().chars().rev().collect();
+            last_error = String::from_utf8_lossy(&output.stdout)
+                .chars()
+                .rev()
+                .take(800)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
         }
     }
     let _ = fs::remove_dir_all(&stage);
-    bail!("Не удалось установить Piper. Нужен Python 3.9+ с pip. {last_error}")
+    bail!(
+        "Не удалось установить {package_spec}. Для Kokoro нужен Python 3.10–3.13, для Piper — Python 3.9+. {last_error}"
+    )
+}
+
+fn add_runtime_dll_paths(command: &mut Command, runtime: &Path) {
+    let mut paths = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .collect::<Vec<_>>();
+    paths.insert(0, runtime.join("onnxruntime").join("capi"));
+    paths.insert(0, runtime.join("piper_tts"));
+    paths.insert(0, runtime.join("kokoro_onnx"));
+    if let Ok(value) = std::env::join_paths(paths) {
+        command.env("PATH", value);
+    }
 }
 
 async fn download_file(
@@ -767,12 +822,29 @@ fn tts_root() -> Result<PathBuf> {
         .join("data").join("models").join("tts"))
 }
 
-fn kokoro_model_path() -> PathBuf {
-    tts_root().unwrap_or_default().join("kokoro").join(KOKORO_MODEL_FILE)
+fn kokoro_model_path() -> Result<PathBuf> {
+    Ok(tts_root()?.join("kokoro").join(KOKORO_MODEL_FILE))
 }
 
-fn kokoro_voice_path(voice: &str) -> PathBuf {
-    tts_root().unwrap_or_default().join("kokoro").join(format!("{voice}.bin"))
+fn kokoro_voice_path(voice: &str) -> Result<PathBuf> {
+    ensure!(KOKORO_VOICES.iter().any(|item| item.id == voice), "Неизвестный голос Kokoro");
+    Ok(tts_root()?.join("kokoro").join(format!("{voice}.bin")))
+}
+
+fn kokoro_onnx_language(language_code: &str) -> Result<String> {
+    let code = match language_code {
+        "en-US" => "en-us",
+        "en-GB" => "en-gb",
+        "es" => "es",
+        "fr" => "fr-fr",
+        "hi" => "hi",
+        "it" => "it",
+        "ja" => "ja",
+        "pt-BR" => "pt-br",
+        "zh" => "zh",
+        _ => bail!("Kokoro не поддерживает язык {language_code}"),
+    };
+    Ok(code.to_owned())
 }
 
 fn piper_voice_root() -> Result<PathBuf> {
