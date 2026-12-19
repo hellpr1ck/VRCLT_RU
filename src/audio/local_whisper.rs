@@ -633,11 +633,10 @@ fn migrate_legacy_install(source: &Path, target: &Path) -> Result<()> {
         if target_runtime.exists() {
             fs::remove_dir_all(&target_runtime)?;
         }
-        fs::rename(&in_place_runtime, &target_runtime)
-            .or_else(|_| {
-                copy_directory(&in_place_runtime, &target_runtime)?;
-                fs::remove_dir_all(&in_place_runtime)
-            })?;
+        if fs::rename(&in_place_runtime, &target_runtime).is_err() {
+            copy_directory(&in_place_runtime, &target_runtime)?;
+            fs::remove_dir_all(&in_place_runtime)?;
+        }
         fs::write(target.join("runtime-cpu.complete"), b"ready")?;
         let _ = fs::remove_file(target.join("runtime.complete"));
     }
