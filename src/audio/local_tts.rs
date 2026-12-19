@@ -301,6 +301,19 @@ pub fn piper_voice_installed(voice: &PiperVoiceInfo) -> bool {
         && fs::metadata(&config).map(|m| m.len() == voice.config_size).unwrap_or(false)
 }
 
+pub fn piper_voice_installed_id(voice_id: &str) -> bool {
+    if !valid_voice_id(voice_id) {
+        return false;
+    }
+    let Ok(root) = piper_voice_root() else { return false };
+    let model = root.join(format!("{voice_id}.onnx"));
+    let config = root.join(format!("{voice_id}.onnx.json"));
+    model.is_file()
+        && config.is_file()
+        && fs::metadata(model).map(|m| m.len() > 1024).unwrap_or(false)
+        && fs::metadata(config).map(|m| m.len() > 0).unwrap_or(false)
+}
+
 pub async fn install_piper_voice(
     voice: &PiperVoiceInfo,
     progress: Option<Sender<InstallProgress>>,
@@ -381,7 +394,9 @@ impl LocalTts {
             "kokoro" => {
                 let info = KOKORO_VOICES.iter().find(|item| item.id == voice)
                     .context("Выбран неизвестный голос Kokoro")?;
-                ensure!(info.language_code.eq_ignore_ascii_case(language), "Язык выбранного голоса Kokoro не совпадает с настройкой");
+                let target_base = language.trim().to_ascii_lowercase().split(['-', '_']).next().unwrap_or("").to_owned();
+                let voice_base = info.language_code.to_ascii_lowercase().split(['-', '_']).next().unwrap_or("").to_owned();
+                ensure!(voice_base == target_base, "Язык выбранного голоса Kokoro не совпадает с языком перевода");
                 ensure!(kokoro_voice_installed(voice), "Голос Kokoro не установлен. Установи выбранный голос в настройках озвучки.");
                 let cache = KOKORO_WORKERS.get_or_init(|| Mutex::new(HashMap::new()));
                 if let Some(worker) = cache.lock().get(voice).and_then(Weak::upgrade) {
