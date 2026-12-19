@@ -49,6 +49,9 @@ pub struct Studio {
     conversation_cleared_at: Option<Instant>,
     echo: Arc<Mutex<Option<Instant>>>,
     provider_override: Arc<Mutex<Option<String>>>,
+    whisper_install_rx: Option<Receiver<std::result::Result<(), String>>>,
+    whisper_installed: bool,
+    whisper_status: String,
     events: Receiver<Action>,
     tx: Sender<Action>,
     osc: Option<JoinHandle<()>>,
@@ -192,6 +195,9 @@ impl Studio {
             conversation_cleared_at: None,
             echo: Arc::default(),
             provider_override: Arc::new(Mutex::new(None)),
+            whisper_install_rx: None,
+            whisper_installed: crate::audio::local_whisper::LocalWhisper::is_installed().unwrap_or(false),
+            whisper_status: String::new(),
             events,
             tx,
             osc: None,
@@ -336,6 +342,12 @@ impl Studio {
                 .into(),
             ));
         }
+        if (c.translation_active(false) || c.translation_active(true))
+            && c.s("/stt/provider") == "whisper"
+            && !crate::audio::local_whisper::LocalWhisper::is_installed().unwrap_or(false)
+        {
+            return Err((1, "Whisper не установлен. Открой «Сервисы» и нажми «Установить Whisper».".into()));
+        }
         let mut voicekit_required = false;
         for inbound in [false, true] {
             if !c.translation_active(inbound) { continue; }
@@ -347,12 +359,12 @@ impl Studio {
             let stt = c.s("/stt/provider");
             voicekit_required |= stt == "voicekit"
                 || (speaks && c.s("/tts/provider") == "voicekit");
-            let fixed_source_required = stt == "vosk"
-                || (inbound && c.s("/translation/provider") == "argos" && stt != "whisper");
+            let fixed_source_required =
+                inbound && c.s("/translation/provider") == "argos" && stt != "whisper";
             if fixed_source_required {
                 let source = c.s(Config::source_path(inbound));
                 if !matches!(source, "ru" | "en") {
-                    return Err((1, "Для Vosk и Argos укажи исходный язык: русский или английский.".into()));
+                    return Err((1, "Для локального Argos укажи исходный язык: русский или английский.".into()));
                 }
             }
             if speaks
@@ -774,7 +786,7 @@ impl Studio {
         ui.add_space(4.);
         match n {
             0 => self.profile_form(ui),
-            1 => self.engine_form(ui),
+            1 => self.engine_form(ui, ctx),
             _ => self.audio_form(ui, ctx),
         }
         ui.add_space(10.);
@@ -873,45 +885,78 @@ impl Studio {
             self.check(ui, "/inbound/enabled", l.incoming());
         });
     }
-    fn engine_form(&mut self, ui: &mut Ui) {
+    fn whisper_model_controls(&mut self, ui: &mut Ui, ctx: &Context) {
+        ui.add_space(8.);
+        ui.separator();
+        ui.label(bold("Локальная модель Whisper tiny", 15.));
+        if self.whisper_install_rx.is_some() {
+            ui.label("Установка Whisper... Не закрывай программу до завершения.");
+            ctx.request_repaint_after(Duration::from_millis(250));
+        } else if self.whisper_installed {
+            ui.colored_label(MINT, "Whisper установлен и готов к работе.");
+            if ui.add_enabled(!self.running, Button::new("Удалить Whisper")).clicked() {
+                match crate::audio::local_whisper::LocalWhisper::uninstall() {
+                    Ok(()) => {
+                        self.whisper_installed = false;
+                        self.whisper_status = "Whisper удалён.".into();
+                    }
+                    Err(error) => {
+                        self.whisper_status = format!("Ошибка удаления Whisper: {error:#}");
+                    }
+                }
+            }
+        } else if ui.add_enabled(!self.running, Button::new("Установить Whisper")).clicked() {
+            let (tx, rx) = mpsc::channel::<std::result::Result<(), String>>();
+            self.whisper_install_rx = Some(rx);
+            self.whisper_status = "Подготовка загрузки Whisper tiny...".into();
+            self.rt.spawn(async move {
+                let result = crate::audio::local_whisper::LocalWhisper::install()
+                    .await
+                    .map_err(|error| format!("{error:#}"));
+                let _ = tx.send(result);
+            });
+        }
+        if self.running {
+            hint(ui, "Чтобы установить или удалить локальную модель, сначала останови перевод.");
+        }
+        if !self.whisper_status.is_empty() {
+            let color = if self.whisper_status.starts_with("Ошибка") {
+                ALERT
+            } else {
+                MUTE
+            };
+            ui.colored_label(color, &self.whisper_status);
+        }
+        hint(ui, "Файлы хранятся рядом с VRCLT.exe в data\\models\\whisper. Модель около 78 МБ, CPU runtime около 9 МБ. Установка выполняется только по этой кнопке.");
+    }
+    fn engine_form(&mut self, ui: &mut Ui, ctx: &Context) {
         let mut stt = self.draft.s("/stt/provider").to_owned();
         ui.horizontal(|ui| {
             ui.label("Распознавание");
             ComboBox::from_id_salt("stt-provider")
-                .selected_text(match stt.as_str() {
-                    "vosk" => "Vosk — локально (старый)",
-                    "whisper" => "Whisper tiny — локально",
-                    _ => "Voice Kit — облако",
+                .selected_text(if stt == "whisper" {
+                    "Whisper tiny — локально"
+                } else {
+                    "Voice Kit — облако"
                 })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut stt, "voicekit".into(), "Voice Kit — облако");
                     ui.selectable_value(&mut stt, "whisper".into(), "Whisper tiny — локально");
-                    ui.selectable_value(&mut stt, "vosk".into(), "Vosk — локально (старый)");
                 });
         });
         self.draft.data["stt"]["provider"] = stt.clone().into();
-
-        // Whisper and Voice Kit both detect the source language automatically.
-        // Vosk remains available for users who prefer its older, fixed-language path.
-        self.draft.data["outbound"]["source_language"] = if stt == "vosk" {
-            "ru"
-        } else {
-            "auto"
-        }.into();
+        self.draft.data["outbound"]["source_language"] = "auto".into();
 
         if stt == "voicekit" {
             self.draft.data["inbound"]["source_language"] =
                 if self.draft.s("/translation/provider") == "argos" { "en" } else { "auto" }.into();
             hint(ui, "Voice Kit — облако: язык определяется автоматически. Микрофон переводится только когда распознана русская речь.");
-        } else if stt == "whisper" {
+        } else {
             self.draft.data["outbound"]["source_language"] = "auto".into();
             self.draft.data["inbound"]["source_language"] = "auto".into();
-            hint(ui, "Whisper tiny — мультиязычная локальная модель с пунктуацией и автоопределением языка. Около 78 МБ модель, примерно 273 МБ ОЗУ, CPU (2 потока), без GPU. Скачивается один раз при первом запуске.");
-            hint(ui, "Микрофон переводится только при уверенном определении русского языка; английская и другая речь игнорируется.");
-        } else {
-            self.draft.data["inbound"]["source_language"] = "en".into();
-            hint(ui, "Vosk — старая локальная модель RU/EN без пунктуации. Для микрофона Whisper tiny дополнительно проверяет язык и блокирует нерусскую речь.");
-            hint(ui, "Для перевода речи игроков Vosk использует английскую модель.");
+            hint(ui, "Whisper tiny — локальное мультиязычное распознавание с пунктуацией. Микрофон переводится только при уверенном определении русского языка; английская и другая речь пропускается.");
+            hint(ui, "Whisper использует один поток CPU и пониженный приоритет Windows, чтобы меньше мешать игре.");
+            self.whisper_model_controls(ui, ctx);
         }
 
         ui.add_space(6.);
@@ -1547,6 +1592,8 @@ impl Studio {
                     || provider_status.starts_with("Переключено")
                     || provider_status.starts_with("Using")
                     || provider_status.starts_with("Switched")
+                    || provider_status.starts_with("Проверка Whisper")
+                    || provider_status.starts_with("Checking Whisper")
                 {
                     MINT
                 } else {
@@ -1674,6 +1721,30 @@ impl Studio {
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         apply_scripts(ctx, Scripts::of(&self.cfg, self.lang));
+        let install_result = self.whisper_install_rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Some(Err("Установщик Whisper завершился без результата.".into()))
+            }
+            Err(mpsc::TryRecvError::Empty) => None,
+        });
+        if let Some(result) = install_result {
+            self.whisper_install_rx = None;
+            match result {
+                Ok(()) => {
+                    self.whisper_installed = true;
+                    self.whisper_status = "Whisper установлен. Теперь можно запускать локальный перевод.".into();
+                }
+                Err(error) => {
+                    self.whisper_installed =
+                        crate::audio::local_whisper::LocalWhisper::is_installed().unwrap_or(false);
+                    self.whisper_status = format!("Ошибка установки Whisper: {error}");
+                }
+            }
+        }
+        if self.whisper_install_rx.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         if !self.exiting {
             self.updates
                 .tick(!self.load_error && self.cfg.b("/ui/auto_update"), ctx);

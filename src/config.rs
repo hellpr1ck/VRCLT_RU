@@ -104,18 +104,16 @@ impl Config {
             {
                 cfg.data["translation"]["provider"] = "google".into();
             }
-            if !["voicekit", "vosk"].contains(&cfg.s("/stt/provider")) {
+            if !["voicekit", "vosk", "whisper"].contains(&cfg.s("/stt/provider")) {
                 cfg.data["stt"]["provider"] = "voicekit".into();
             }
             cfg.data["tts"]["provider"] = "rhvoice".into();
             if cfg.s("/ui/lang") != "en" {
                 cfg.data["ui"]["lang"] = "ru".into();
             }
-            let local_stt = cfg.s("/stt/provider") == "vosk";
-            // The user's microphone input is always Russian. Player audio uses
-            // automatic detection online and English as the local Vosk fallback.
-            let outbound_source = "ru".to_owned();
-            let inbound_source = if local_stt { "en".to_owned() } else { "auto".to_owned() };
+            // Legacy source-language fields are normalized to automatic detection below.
+            let outbound_source = "auto".to_owned();
+            let inbound_source = "auto".to_owned();
             let outbound_target = if cfg.s("/outbound/target_language").is_empty() {
                 "en".to_owned()
             } else { cfg.s("/outbound/target_language").to_owned() };
@@ -144,21 +142,17 @@ impl Config {
                 translation.remove("mymemory_email");
             }
         }
-        // Keep only supported recognizers when loading older or hand-edited configs.
-        if !["voicekit", "vosk", "whisper"].contains(&cfg.s("/stt/provider")) {
+        // Vosk is retired: old installations migrate to the supported Whisper engine.
+        if cfg.s("/stt/provider") == "vosk" {
+            cfg.data["stt"]["provider"] = "whisper".into();
+        }
+        if !["voicekit", "whisper"].contains(&cfg.s("/stt/provider")) {
             cfg.data["stt"]["provider"] = "voicekit".into();
         }
-        // Whisper and Voice Kit detect the microphone language from the audio.
-        // Vosk remains a fixed-language legacy option, guarded by Whisper for the mic.
-        cfg.data["outbound"]["source_language"] = if cfg.s("/stt/provider") == "vosk" {
-            "ru"
-        } else {
-            "auto"
-        }.into();
+        // Both Voice Kit and Whisper detect the source language automatically.
+        cfg.data["outbound"]["source_language"] = "auto".into();
         cfg.data["inbound"]["target_language"] = "ru".into();
-        if cfg.s("/stt/provider") == "vosk"
-            || (cfg.s("/translation/provider") == "argos" && cfg.s("/stt/provider") != "whisper")
-        {
+        if cfg.s("/translation/provider") == "argos" && cfg.s("/stt/provider") != "whisper" {
             cfg.data["inbound"]["source_language"] = "en".into();
         } else {
             cfg.data["inbound"]["source_language"] = "auto".into();
@@ -184,7 +178,7 @@ impl Config {
         if let Some(root) = cfg.data.as_object_mut() {
             root.remove("gigachat");
         }
-        cfg.data["config_version"] = 9.into();
+        cfg.data["config_version"] = 10.into();
         if let Some(lines) = cfg.data["outbound"]["glossary"].as_array() {
             let terms = lines
                 .iter()
@@ -334,7 +328,7 @@ mod tests {
         cfg.save(&path).unwrap();
         let saved = Config::load(&path).unwrap();
         assert_eq!(saved.data["future"]["values"][1], 2);
-        assert_eq!(saved.data["config_version"].as_u64(), Some(9));
+        assert_eq!(saved.data["config_version"].as_u64(), Some(10));
     }
 
     #[test]
@@ -351,7 +345,7 @@ mod tests {
         assert_eq!(cfg.s("/translation/provider"), "google");
         assert!(cfg.data.get("gigachat").is_none());
         assert!(cfg.key("gigachat").is_empty());
-        assert_eq!(cfg.data["config_version"].as_u64(), Some(9));
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(10));
     }
 
     #[test]
@@ -367,7 +361,7 @@ mod tests {
 
             let cfg = Config::load(&path).unwrap();
             assert_eq!(cfg.s("/translation/provider"), "google");
-            assert_eq!(cfg.data["config_version"].as_u64(), Some(9));
+            assert_eq!(cfg.data["config_version"].as_u64(), Some(10));
         }
     }
 
@@ -378,12 +372,29 @@ mod tests {
         assert!(Config::voicekit_tts_supports("ru"));
         assert!(!Config::voicekit_tts_supports("vi"));
         assert_eq!(cfg.engine(false), "voicekit");
-        cfg.data["stt"]["provider"] = "vosk".into();
+        cfg.data["stt"]["provider"] = "whisper".into();
         cfg.data["translation"]["provider"] = "argos".into();
         cfg.data["tts"]["provider"] = "rhvoice".into();
-        assert_eq!(cfg.s("/stt/provider"), "vosk");
+        assert_eq!(cfg.s("/stt/provider"), "whisper");
         assert_eq!(cfg.s("/translation/provider"), "argos");
         assert_eq!(cfg.s("/tts/provider"), "rhvoice");
+    }
+
+    #[test]
+    fn migrates_legacy_vosk_choice_to_whisper() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.yml");
+        fs::write(
+            &path,
+            "config_version: 9\nstt:\n  provider: vosk\noutbound:\n  source_language: ru\ninbound:\n  source_language: en\n",
+        )
+        .unwrap();
+
+        let cfg = Config::load(&path).unwrap();
+        assert_eq!(cfg.s("/stt/provider"), "whisper");
+        assert_eq!(cfg.s("/outbound/source_language"), "auto");
+        assert_eq!(cfg.s("/inbound/source_language"), "auto");
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(10));
     }
 
     #[test]
@@ -400,7 +411,7 @@ mod tests {
         assert_eq!(cfg.s("/stt/provider"), "whisper");
         assert_eq!(cfg.s("/outbound/source_language"), "auto");
         assert_eq!(cfg.s("/inbound/source_language"), "auto");
-        assert_eq!(cfg.data["config_version"].as_u64(), Some(9));
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(10));
     }
 
     #[test]

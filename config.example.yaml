@@ -1,8 +1,8 @@
 # VRCLT settings. User keys stay in %LOCALAPPDATA%\\vrclt\\config.yaml.
-config_version: 9
+config_version: 10
 
 stt:
-  provider: voicekit          # voicekit (cloud) | whisper (offline multilingual, punctuation) | vosk (legacy offline RU/EN)
+  provider: voicekit          # voicekit (cloud) | whisper (offline multilingual, punctuation)
 
 voicekit:
   api_key: ""                 # VOICEKIT_API_KEY
@@ -80,7 +80,7 @@ outbound:                 # my voice -> others (VRChat hears the translation)
 inbound:                  # others' voices -> me (subtitles)
   enabled: true
   target_language: ru
-  source_language: auto        # автоопределение; локальный Vosk fallback использует en
+  source_language: auto        # Voice Kit/Whisper detect the source language automatically
   languages: [ru]        # incoming speech always translates to Russian
   process: VRChat.exe
   allow_system_audio: false  # per-process capture needs Windows 11 (build 20348+);

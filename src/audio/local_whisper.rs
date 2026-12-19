@@ -79,14 +79,32 @@ impl LocalWhisper {
             return Ok(server);
         }
 
+        ensure!(
+            Self::is_installed()?,
+            "Whisper не установлен. Открой раздел «Сервисы» и нажми «Установить Whisper»."
+        );
         let server = Arc::new(Self::start().await?);
         *cache.lock() = Arc::downgrade(&server);
         Ok(server)
     }
 
-    async fn start() -> Result<Self> {
+    /// Download and verify the Whisper runtime and model without starting recognition.
+    pub async fn install() -> Result<()> {
+        let _guard = START_LOCK.get_or_init(|| AsyncMutex::new(())).lock().await;
+        ensure!(
+            !SHARED_SERVER
+                .get()
+                .is_some_and(|cache| cache.lock().upgrade().is_some()),
+            "Останови перевод перед установкой или удалением Whisper"
+        );
         let root = data_root()?;
-        fs::create_dir_all(&root).context("Не удалось создать каталог моделей Whisper")?;
+        fs::create_dir_all(&root).with_context(|| {
+            format!("Не удалось создать каталог моделей рядом с VRCLT.exe: {}", root.display())
+        })?;
+        let legacy_root = legacy_data_root()?;
+        let target_root = root.clone();
+        tokio::task::spawn_blocking(move || migrate_legacy_install(&legacy_root, &target_root))
+            .await??;
 
         let runtime_dir = root.join("runtime");
         let runtime_marker = root.join("runtime.complete");
@@ -125,7 +143,9 @@ impl LocalWhisper {
             })
             .await??
             .eq_ignore_ascii_case(MODEL_SHA256);
+        let model_marker = root.join("model.complete");
         if !model_valid {
+            let _ = fs::remove_file(&model_marker);
             let bytes = download_verified(
                 MODEL_URL,
                 MODEL_MAX_BYTES,
@@ -137,6 +157,63 @@ impl LocalWhisper {
             tokio::task::spawn_blocking(move || fs::write(destination, bytes))
                 .await??;
         }
+        fs::write(&model_marker, b"ready")?;
+
+        Ok(())
+    }
+
+    /// Verify the runtime marker, executable and complete model before showing Installed.
+    pub fn is_installed() -> Result<bool> {
+        let root = data_root()?;
+        if !root.join("runtime.complete").is_file() {
+            return Ok(false);
+        }
+        let runtime_dir = root.join("runtime");
+        if find_file(&runtime_dir, "whisper-server.exe")?.is_none() {
+            return Ok(false);
+        }
+        if !root.join("model.complete").is_file() {
+            return Ok(false);
+        }
+        let model = root.join(MODEL_NAME);
+        Ok(fs::metadata(model)
+            .map(|metadata| metadata.len() >= 70 * 1024 * 1024)
+            .unwrap_or(false))
+    }
+
+    /// Remove only files owned by VRCLT's Whisper component.
+    pub fn uninstall() -> Result<()> {
+        ensure!(
+            !SHARED_SERVER
+                .get()
+                .is_some_and(|cache| cache.lock().upgrade().is_some()),
+            "Останови перевод перед удалением Whisper"
+        );
+        let root = data_root()?;
+        if root.exists() {
+            fs::remove_dir_all(&root).context("Не удалось удалить локальные файлы Whisper")?;
+        }
+        Ok(())
+    }
+
+    async fn start() -> Result<Self> {
+        let root = data_root()?;
+        let runtime_dir = root.join("runtime");
+        ensure!(
+            root.join("runtime.complete").is_file(),
+            "Whisper runtime не установлен. Открой раздел «Сервисы» и нажми «Установить Whisper»."
+        );
+        let server_path = find_file(&runtime_dir, "whisper-server.exe")?
+            .context("Не найден установленный whisper-server.exe")?;
+        let model_path = root.join(MODEL_NAME);
+        ensure!(model_path.is_file(), "Не найдена модель Whisper tiny");
+        let model_valid = tokio::task::spawn_blocking({
+            let path = model_path.clone();
+            move || file_sha256(&path)
+        })
+        .await??
+        .eq_ignore_ascii_case(MODEL_SHA256);
+        ensure!(model_valid, "Контрольная сумма установленной модели Whisper не совпадает");
 
         let port = {
             let listener = TcpListener::bind(("127.0.0.1", 0))
@@ -154,7 +231,7 @@ impl LocalWhisper {
         command
             .arg("-m")
             .arg(&model_path)
-            .args(["-t", "2", "-l", "auto", "--host", "127.0.0.1", "--port"])
+             .args(["-t", "1", "-l", "auto", "--host", "127.0.0.1", "--port"])
             .arg(port.to_string())
             .arg("-ng")
             .stdin(Stdio::null())
@@ -373,10 +450,62 @@ async fn download_verified(
 }
 
 fn data_root() -> Result<PathBuf> {
+    let executable = std::env::current_exe().context("Не удалось определить путь к VRCLT.exe")?;
+    let directory = executable
+        .parent()
+        .context("У VRCLT.exe не найден родительский каталог")?;
+    Ok(directory.join("data").join("models").join("whisper"))
+}
+
+fn legacy_data_root() -> Result<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .context("Windows не предоставил LOCALAPPDATA")?;
     Ok(base.join("vrclt").join("models").join("whisper"))
+}
+
+fn migrate_legacy_install(source: &Path, target: &Path) -> Result<()> {
+    if !source.is_dir() || target.join("runtime.complete").is_file() {
+        return Ok(());
+    }
+    let source_runtime = source.join("runtime");
+    let source_model = source.join(MODEL_NAME);
+    if !source.join("runtime.complete").is_file()
+        || find_file(&source_runtime, "whisper-server.exe")?.is_none()
+        || !source_model.is_file()
+    {
+        return Ok(());
+    }
+
+    fs::create_dir_all(target)?;
+    copy_directory(&source_runtime, &target.join("runtime"))?;
+    fs::copy(source.join("runtime.complete"), target.join("runtime.complete"))?;
+    fs::copy(&source_model, target.join(MODEL_NAME))?;
+
+    let migrated_model = target.join(MODEL_NAME);
+    let digest = file_sha256(&migrated_model)?;
+    if !digest.eq_ignore_ascii_case(MODEL_SHA256) {
+        bail!("Старая модель Whisper повреждена; исходная копия оставлена без изменений");
+    }
+    fs::write(target.join("model.complete"), b"ready")?;
+    fs::remove_dir_all(source).context("Модель перенесена, но старый каталог Whisper удалить не удалось")?;
+    Ok(())
+}
+
+fn copy_directory(source: &Path, target: &Path) -> Result<()> {
+    fs::create_dir_all(target)?;
+    for item in fs::read_dir(source)? {
+        let item = item?;
+        let from = item.path();
+        let to = target.join(item.file_name());
+        let kind = item.file_type()?;
+        if kind.is_dir() {
+            copy_directory(&from, &to)?;
+        } else if kind.is_file() {
+            fs::copy(from, to)?;
+        }
+    }
+    Ok(())
 }
 
 fn file_sha256(path: &Path) -> Result<String> {
@@ -450,7 +579,7 @@ fn find_file(root: &Path, name: &str) -> Result<Option<PathBuf>> {
 #[cfg(windows)]
 fn hide_console(command: &mut Command) {
     use std::os::windows::process::CommandExt;
-    command.creation_flags(0x0800_0000);
+    command.creation_flags(0x0800_0000 | 0x0000_4000);
 }
 
 #[cfg(not(windows))]
