@@ -24,7 +24,10 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{runtime::Runtime, task::JoinHandle};
-use tray_icon::{MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{
+    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+    MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+};
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Live,
@@ -45,6 +48,7 @@ pub struct Studio {
     past_captions: [VecDeque<(Instant, Caption)>; 2],
     conversation_cleared_at: Option<Instant>,
     echo: Arc<Mutex<Option<Instant>>>,
+    provider_override: Arc<Mutex<Option<String>>>,
     events: Receiver<Action>,
     tx: Sender<Action>,
     osc: Option<JoinHandle<()>>,
@@ -87,12 +91,64 @@ impl Studio {
         let lang = cfg.lang(&platform::locale());
         apply_scripts(ctx, Scripts::of(&cfg, lang));
         let (tx, events) = mpsc::channel();
+
+        // The native tray menu is shown by the OS on right-click.
+        let menu = Menu::new();
+        let open_item = MenuItem::new(lang.t("Открыть VRCLT", "Open VRCLT", "", ""), true, None);
+        let settings_item = MenuItem::new(lang.t("Параметры", "Settings", "", ""), true, None);
+        let start_item = MenuItem::new(lang.t("Начать перевод", "Start translation", "", ""), true, None);
+        let stop_item = MenuItem::new(lang.t("Остановить перевод", "Stop translation", "", ""), true, None);
+        let quit_item = MenuItem::new(lang.t("Выйти", "Quit", "", ""), true, None);
+        let _ = menu.append(&open_item);
+        let _ = menu.append(&settings_item);
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let _ = menu.append(&start_item);
+        let _ = menu.append(&stop_item);
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        let _ = menu.append(&quit_item);
+
+        let open_id = open_item.id().clone();
+        let settings_id = settings_item.id().clone();
+        let start_id = start_item.id().clone();
+        let stop_id = stop_item.id().clone();
+        let quit_id = quit_item.id().clone();
+        let menu_notify = tx.clone();
+        let menu_paint = ctx.clone();
+        MenuEvent::set_event_handler(Some(move |event| {
+            let action = if event.id == open_id {
+                Some(Action::Show)
+            } else if event.id == settings_id {
+                Some(Action::OpenSettings)
+            } else if event.id == start_id {
+                Some(Action::StartSession)
+            } else if event.id == stop_id {
+                Some(Action::StopSession)
+            } else if event.id == quit_id {
+                Some(Action::Quit)
+            } else {
+                None
+            };
+            if let Some(action) = action {
+                let quitting = matches!(action, Action::Quit);
+                let _ = menu_notify.send(action);
+                if !quitting {
+                    menu_paint.send_viewport_cmd(ViewportCommand::Visible(true));
+                    menu_paint.send_viewport_cmd(ViewportCommand::Focus);
+                }
+                menu_paint.request_repaint();
+            }
+        }));
+
         let (notify, paint) = (tx.clone(), ctx.clone());
-        TrayIconEvent::set_event_handler(Some(move |e| {
+        TrayIconEvent::set_event_handler(Some(move |event| {
             if matches!(
-                e,
+                event,
                 TrayIconEvent::Click {
+                    button: MouseButton::Left,
                     button_state: MouseButtonState::Up,
+                    ..
+                } | TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
                     ..
                 }
             ) {
@@ -106,6 +162,7 @@ impl Studio {
             .ok()
             .and_then(|icon| {
                 TrayIconBuilder::new()
+                    .with_menu(Box::new(menu))
                     .with_icon(icon)
                     .with_tooltip("VRCLT")
                     .build()
@@ -132,6 +189,7 @@ impl Studio {
             past_captions: Default::default(),
             conversation_cleared_at: None,
             echo: Arc::default(),
+            provider_override: Arc::new(Mutex::new(None)),
             events,
             tx,
             osc: None,
