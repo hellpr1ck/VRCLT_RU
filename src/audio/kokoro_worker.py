@@ -16,7 +16,7 @@ try:
     style = np.fromfile(voice_path, dtype="<f4")
     if style.size == 0 or style.size % 256:
         raise ValueError("Файл голоса Kokoro имеет неверный размер")
-    style = style.reshape((-1, 256))
+    style = style.reshape((-1, 1, 256))
     np.savez(packed_voice_path, **{voice_id: style})
 
     kokoro = Kokoro(str(model_path), str(packed_voice_path))
