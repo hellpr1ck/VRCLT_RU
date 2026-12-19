@@ -2305,6 +2305,9 @@ impl eframe::App for Studio {
                     ScrollArea::vertical().max_height(300.).show(ui, |ui| {
                         for (name, body) in [
                             ("VRCLT", include_str!("../LICENSE")),
+                            ("Kokoro ONNX · MIT", include_str!("../licenses/kokoro-onnx-mit.txt")),
+                            ("Kokoro model · Apache-2.0", include_str!("../licenses/kokoro-model-apache-2.0.txt")),
+                            ("Piper TTS · GPL-3.0", include_str!("../licenses/piper-gpl-3.0.txt")),
                             ("audio.cpp", include_str!("../licenses/audiocpp.txt")),
                             ("Silero VAD", include_str!("../licenses/silero-vad.txt")),
                             ("ONNX Runtime", include_str!("../licenses/onnxruntime.txt")),
