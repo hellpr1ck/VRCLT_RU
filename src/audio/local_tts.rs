@@ -123,9 +123,12 @@ pub fn kokoro_languages() -> Vec<(&'static str, &'static str)> {
 }
 
 pub fn kokoro_voice_installed(voice: &str) -> bool {
-    kokoro_voice_path(voice).is_file()
-        && kokoro_model_path().is_file()
-        && fs::metadata(kokoro_model_path()).map(|m| m.len() > 80 * 1024 * 1024).unwrap_or(false)
+    let Ok(root) = tts_root() else { return false };
+    let voice_path = root.join("kokoro").join(format!("{voice}.bin"));
+    let model_path = root.join("kokoro").join(KOKORO_MODEL_FILE);
+    voice_path.is_file()
+        && model_path.is_file()
+        && fs::metadata(model_path).map(|m| m.len() > 80 * 1024 * 1024).unwrap_or(false)
 }
 
 pub async fn install_kokoro_voice(
@@ -137,6 +140,10 @@ pub async fn install_kokoro_voice(
     let root = tts_root()?.join("kokoro");
     fs::create_dir_all(&root)?;
     report_progress(progress.as_ref(), "Подготовка Kokoro", 0, None);
+    let runtime_base = tts_root()?;
+    let progress_stage = progress.clone();
+    tokio::task::spawn_blocking(move || ensure_kokoro_runtime(&runtime_base, progress_stage.as_ref()))
+        .await??;
 
     let model_path = root.join(KOKORO_MODEL_FILE);
     if !model_path.is_file() || fs::metadata(&model_path)?.len() < 80 * 1024 * 1024 {
@@ -172,9 +179,13 @@ pub async fn install_kokoro_voice(
 
 pub fn remove_kokoro_voice(voice: &str) -> Result<()> {
     ensure!(KOKORO_VOICES.iter().any(|item| item.id == voice), "Неизвестный голос Kokoro");
-    let path = kokoro_voice_path(voice);
+    let path = tts_root()?.join("kokoro").join(format!("{voice}.bin"));
     if path.exists() {
-        fs::remove_file(path).context("Не удалось удалить голос Kokoro")?;
+        fs::remove_file(&path).context("Не удалось удалить голос Kokoro")?;
+    }
+    let packed = tts_root()?.join("kokoro").join(format!("{voice}.npz"));
+    if packed.exists() {
+        fs::remove_file(packed).context("Не удалось удалить кеш голоса Kokoro")?;
     }
     Ok(())
 }
@@ -360,7 +371,7 @@ pub fn uninstall_piper() -> Result<()> {
 }
 
 pub enum LocalTts {
-    Kokoro(Arc<KokoroTts>, String),
+    Kokoro(Arc<Mutex<KokoroWorker>>),
     Piper(Arc<Mutex<PiperWorker>>, u32),
 }
 
@@ -372,21 +383,25 @@ impl LocalTts {
                     .context("Выбран неизвестный голос Kokoro")?;
                 ensure!(info.language_code.eq_ignore_ascii_case(language), "Язык выбранного голоса Kokoro не совпадает с настройкой");
                 ensure!(kokoro_voice_installed(voice), "Голос Kokoro не установлен. Установи выбранный голос в настройках озвучки.");
-                let _guard = KOKORO_START.get_or_init(|| AsyncMutex::new(())).lock().await;
-                let cache = KOKORO_SHARED.get_or_init(|| Mutex::new(Weak::new()));
-                if let Some(engine) = cache.lock().upgrade() {
-                    return Ok(Self::Kokoro(engine, voice.to_owned()));
+                let cache = KOKORO_WORKERS.get_or_init(|| Mutex::new(HashMap::new()));
+                if let Some(worker) = cache.lock().get(voice).and_then(Weak::upgrade) {
+                    return Ok(Self::Kokoro(worker));
                 }
-                let model = kokoro_model_path();
-                let voice_path = kokoro_voice_path(voice);
-                let engine = tokio::time::timeout(
-                    Duration::from_secs(90),
-                    KokoroTts::new(&model, &voice_path),
-                ).await.context("Запуск Kokoro превысил 90 секунд")?
-                    .context("Не удалось загрузить модель Kokoro")?;
-                let engine = Arc::new(engine);
-                *cache.lock() = Arc::downgrade(&engine);
-                Ok(Self::Kokoro(engine, voice.to_owned()))
+                let root = tts_root()?.join("kokoro");
+                let model = root.join(KOKORO_MODEL_FILE);
+                let voice_path = root.join(format!("{voice}.bin"));
+                let runtime = root.join("runtime");
+                ensure!(model.is_file() && voice_path.is_file() && runtime.join("kokoro_onnx").is_dir(),
+                    "Движок или голос Kokoro не установлен. Установи выбранный голос заново.");
+                let id = voice.to_owned();
+                let language = kokoro_onnx_language(info.language_code)?;
+                let worker = tokio::time::timeout(
+                    Duration::from_secs(120),
+                    tokio::task::spawn_blocking(move || KokoroWorker::start(id, language, model, voice_path, runtime)),
+                ).await.context("Запуск Kokoro превысил 2 минуты")???;
+                let worker = Arc::new(Mutex::new(worker));
+                cache.lock().insert(voice.to_owned(), Arc::downgrade(&worker));
+                Ok(Self::Kokoro(worker))
             }
             "piper" => {
                 ensure!(valid_voice_id(voice), "Некорректный идентификатор голоса Piper");
@@ -403,15 +418,10 @@ impl LocalTts {
 
     pub async fn synthesize(&self, text: &str) -> Result<Vec<u8>> {
         match self {
-            Self::Kokoro(engine, voice) => {
-                let (samples, _) = engine.synth(text, voice.as_str()).await
-                    .context("Не удалось синтезировать речь Kokoro")?;
-                let mut pcm = Vec::with_capacity(samples.len() * 2);
-                for sample in samples {
-                    let value = (sample.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16;
-                    pcm.extend_from_slice(&value.to_le_bytes());
-                }
-                Ok(pcm)
+            Self::Kokoro(worker) => {
+                let worker = worker.clone();
+                let text = text.to_owned();
+                tokio::task::spawn_blocking(move || worker.lock().synthesize(&text)).await?
             }
             Self::Piper(worker, speaker_id) => {
                 let worker = worker.clone();
