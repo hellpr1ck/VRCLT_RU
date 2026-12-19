@@ -137,7 +137,9 @@ impl LocalWhisper {
             })
             .await??
             .eq_ignore_ascii_case(MODEL_SHA256);
+        let model_marker = root.join("model.complete");
         if !model_valid {
+            let _ = fs::remove_file(&model_marker);
             let bytes = download_verified(
                 MODEL_URL,
                 MODEL_MAX_BYTES,
@@ -149,6 +151,7 @@ impl LocalWhisper {
             tokio::task::spawn_blocking(move || fs::write(destination, bytes))
                 .await??;
         }
+        fs::write(&model_marker, b"ready")?;
 
         Ok(())
     }
@@ -163,15 +166,13 @@ impl LocalWhisper {
         if find_file(&runtime_dir, "whisper-server.exe")?.is_none() {
             return Ok(false);
         }
-        let model = root.join(MODEL_NAME);
-        if !fs::metadata(&model)
-            .map(|metadata| metadata.len() >= 70 * 1024 * 1024)
-            .unwrap_or(false)
-        {
+        if !root.join("model.complete").is_file() {
             return Ok(false);
         }
-        let digest = file_sha256(&model)?;
-        Ok(digest.eq_ignore_ascii_case(MODEL_SHA256))
+        let model = root.join(MODEL_NAME);
+        Ok(fs::metadata(model)
+            .map(|metadata| metadata.len() >= 70 * 1024 * 1024)
+            .unwrap_or(false))
     }
 
     /// Remove only files owned by VRCLT's Whisper component.
