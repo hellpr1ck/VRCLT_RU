@@ -399,7 +399,7 @@ impl Studio {
                     return Err((1, format!("Выбранный голос {} не подходит для языка перевода {}. Выбери голос для этого языка.", c.s("/tts/provider"), target_language)));
                 }
                 if !installed {
-                    return Err((1, format!("Выбранный голос {} ещё не установлен. Установи его в разделе озвучки.", c.s("/tts/provider")));
+                    return Err((1, format!("Выбранный голос {} ещё не установлен. Установи его в разделе озвучки.", c.s("/tts/provider"))));
                 }
             }
             if speaks
@@ -1376,7 +1376,7 @@ impl Studio {
                 self.kokoro_tts_controls(ui, ctx);
             }
             _ => {
-                hint(ui, "Локальная озвучка. Русские голоса исключены. Для установки нужен Python 3.9+.");
+                hint(ui, "Локальная озвучка. Русские голоса исключены. Для установки нужен Python 3.10–3.13 с pip.");
                 self.piper_tts_controls(ui, ctx);
             }
         }
