@@ -30,7 +30,7 @@
 | [MyMemory](https://mymemory.translated.net/doc/usagelimits.php) | Дополнительный перевод | Без ключа, до 5 000 символов в сутки анонимно |
 | [LibreTranslate (public mirror)](https://github.com/LibreTranslate/LibreTranslate) | Дополнительный перевод | Бесплатные community-hosted mirrors; доступность не гарантируется |
 
-**Рекомендуемая связка:** Voice Kit STT → Google Translate → MyMemory → LibreTranslate → Argos (локально). При HTTP-ошибке, лимите, пустом или невалидном ответе приложение автоматически пробует следующий переводчик; Argos запускается только при выборе локального режима или переходе на него как на резерв. Для озвучки отдельно выберите Voice Kit, Kokoro или Piper. LibreTranslate использует бесплатные публичные mirrors, включая российский endpoint https://translate.lotigara.ru/translate; они поддерживаются сторонними владельцами, поэтому доступность не гарантируется.
+**Рекомендуемая связка:** Voice Kit STT → Google Translate → MyMemory → LibreTranslate → Argos (локально). При HTTP-ошибке, лимите, пустом или невалидном ответе приложение автоматически пробует следующий переводчик; Argos запускает Python только когда первая фраза действительно доходит до него как до основного или резервного переводчика; один воркер используется до остановки сессии. Для озвучки отдельно выберите Voice Kit, Kokoro или Piper. LibreTranslate использует бесплатные публичные mirrors, включая российский endpoint https://translate.lotigara.ru/translate; они поддерживаются сторонними владельцами, поэтому доступность не гарантируется.
 
 
 ## Полностью локальный режим
