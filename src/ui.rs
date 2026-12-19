@@ -1313,37 +1313,50 @@ impl Studio {
         ui.horizontal(|ui| {
             ui.label("Озвучка");
             ComboBox::from_id_salt("tts-provider")
-                .selected_text(if tts == "voicekit" { "Voice Kit — облако" } else { "RHVoice / SAPI — локально" })
+                .selected_text(match tts.as_str() {
+                    "voicekit" => "Voice Kit — облако",
+                    "kokoro" => "Kokoro — локально",
+                    _ => "Piper — локально",
+                })
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut tts, "rhvoice".into(), "RHVoice / SAPI — локально");
+                    ui.selectable_value(&mut tts, "piper".into(), "Piper — локально");
+                    ui.selectable_value(&mut tts, "kokoro".into(), "Kokoro — локально");
                     ui.selectable_value(&mut tts, "voicekit".into(), "Voice Kit — облако");
                 });
         });
         self.draft.data["tts"]["provider"] = tts.clone().into();
-        if tts == "voicekit" {
-            hint(ui, "Бесплатный тариф Voice Kit: до 10 000 символов TTS и 30 минут STT в месяц. Голос выбирается ниже; тот же API-ключ.");
-            let mut voice = self.draft.s("/voicekit/voice").to_owned();
-            ui.horizontal(|ui| {
-                ui.label("Голос Voice Kit");
-                ComboBox::from_id_salt("voicekit-voice")
-                    .selected_text(match voice.as_str() {
-                        "preset_maksim" => "Максим (preset_maksim)",
-                        "preset_pavel" => "Павел (preset_pavel)",
-                        "preset_m01" => "Мужской 01 (preset_m01)",
-                        "preset_w01" => "Женский 01 (preset_w01)",
-                        _ => "Анна (preset_anna)",
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut voice, "preset_anna".into(), "Анна (preset_anna)");
-                        ui.selectable_value(&mut voice, "preset_maksim".into(), "Максим (preset_maksim)");
-                        ui.selectable_value(&mut voice, "preset_pavel".into(), "Павел (preset_pavel)");
-                        ui.selectable_value(&mut voice, "preset_m01".into(), "Мужской 01 (preset_m01)");
-                        ui.selectable_value(&mut voice, "preset_w01".into(), "Женский 01 (preset_w01)");
-                    });
-            });
-            self.draft.data["voicekit"]["voice"] = voice.into();
-        } else {
-            hint(ui, "Нужен установленный голос RHVoice в Windows SAPI. Интернет не нужен.");
+        match tts.as_str() {
+            "voicekit" => {
+                hint(ui, "Бесплатный тариф Voice Kit: до 10 000 символов TTS и 30 минут STT в месяц. Голос выбирается ниже; тот же API-ключ.");
+                let mut voice = self.draft.s("/voicekit/voice").to_owned();
+                ui.horizontal(|ui| {
+                    ui.label("Голос Voice Kit");
+                    ComboBox::from_id_salt("voicekit-voice")
+                        .selected_text(match voice.as_str() {
+                            "preset_maksim" => "Максим (preset_maksim)",
+                            "preset_pavel" => "Павел (preset_pavel)",
+                            "preset_m01" => "Мужской 01 (preset_m01)",
+                            "preset_w01" => "Женский 01 (preset_w01)",
+                            _ => "Анна (preset_anna)",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut voice, "preset_anna".into(), "Анна (preset_anna)");
+                            ui.selectable_value(&mut voice, "preset_maksim".into(), "Максим (preset_maksim)");
+                            ui.selectable_value(&mut voice, "preset_pavel".into(), "Павел (preset_pavel)");
+                            ui.selectable_value(&mut voice, "preset_m01".into(), "Мужской 01 (preset_m01)");
+                            ui.selectable_value(&mut voice, "preset_w01".into(), "Женский 01 (preset_w01)");
+                        });
+                });
+                self.draft.data["voicekit"]["voice"] = voice.into();
+            }
+            "kokoro" => {
+                hint(ui, "Локальная озвучка. Русские голоса не устанавливаются. Для загрузки нужен Python 3.10–3.13.");
+                self.kokoro_tts_controls(ui, ctx);
+            }
+            _ => {
+                hint(ui, "Локальная озвучка. Русские голоса исключены. Для установки нужен Python 3.9+.");
+                self.piper_tts_controls(ui, ctx);
+            }
         }
 
         if stt == "voicekit" || tts == "voicekit" {
