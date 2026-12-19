@@ -859,7 +859,7 @@ enum LocalTtsEngine {
 }
 
 impl LocalTts {
-    pub async fn prepare(provider: &str, language: &str, voice: &str, speaker_id: u32) -> Result<Self> {
+    pub(crate) async fn prepare(provider: &str, language: &str, voice: &str, speaker_id: u32) -> Result<Self> {
         match provider {
             "kokoro" => {
                 let info = KOKORO_VOICES.iter().find(|item| item.id == voice)
@@ -909,7 +909,7 @@ impl LocalTts {
         }
     }
 
-    pub async fn synthesize(&self, text: &str) -> Result<Vec<u8>> {
+    pub(crate) async fn synthesize(&self, text: &str) -> Result<Vec<u8>> {
         match &self.engine {
             LocalTtsEngine::Kokoro(worker) => {
                 let worker = worker.clone();
