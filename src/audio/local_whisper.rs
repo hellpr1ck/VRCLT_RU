@@ -334,17 +334,7 @@ impl LocalWhisper {
             "Останови перевод перед удалением Whisper"
         );
         let root = data_root()?;
-        let runtime = backend.runtime_dir(&root);
-        let marker = backend.marker(&root);
-
-        remove_directory_transactionally(&runtime)?;
-        remove_stale_artifact(&marker)?;
-        ensure!(
-            !runtime.exists() && !marker.exists(),
-            "Движок Whisper {} не удалён полностью",
-            backend.setting()
-        );
-        Ok(())
+        remove_backend_at(&root, backend)
     }
 
     pub fn uninstall() -> Result<()> {
@@ -654,6 +644,19 @@ fn normalize_language(language: &str) -> String {
     }
 }
 
+fn remove_backend_at(root: &Path, backend: Backend) -> Result<()> {
+    let runtime = backend.runtime_dir(root);
+    let marker = backend.marker(root);
+    remove_directory_transactionally(&runtime)?;
+    remove_stale_artifact(&marker)?;
+    ensure!(
+        !runtime.exists() && !marker.exists(),
+        "Движок Whisper {} не удалён полностью",
+        backend.setting()
+    );
+    Ok(())
+}
+
 async fn download_verified_to_temp(
     url: &str,
     max_bytes: usize,
@@ -956,6 +959,53 @@ mod tests {
         assert_eq!(Backend::from_setting("invalid"), Backend::Cpu);
         assert_eq!(Backend::Cpu.setting(), "cpu");
         assert_eq!(Backend::Cuda.setting(), "cuda");
+    }
+
+    #[test]
+    fn removing_cpu_engine_deletes_its_runtime_but_keeps_cuda_and_shared_model() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let cpu = Backend::Cpu.runtime_dir(root);
+        let cuda = Backend::Cuda.runtime_dir(root);
+        fs::create_dir_all(&cpu).unwrap();
+        fs::create_dir_all(&cuda).unwrap();
+        fs::write(cpu.join("whisper-server.exe"), b"cpu").unwrap();
+        fs::write(cuda.join("whisper-server.exe"), b"cuda").unwrap();
+        fs::write(root.join(MODEL_NAME), b"shared model").unwrap();
+        fs::write(Backend::Cpu.marker(root), b"ready").unwrap();
+        fs::write(Backend::Cuda.marker(root), b"ready").unwrap();
+
+        remove_backend_at(root, Backend::Cpu).unwrap();
+
+        assert!(!cpu.exists());
+        assert!(!Backend::Cpu.marker(root).exists());
+        assert!(cuda.join("whisper-server.exe").is_file());
+        assert!(Backend::Cuda.marker(root).is_file());
+        assert!(root.join(MODEL_NAME).is_file());
+    }
+
+    #[test]
+    fn removing_cuda_engine_deletes_its_runtime_but_keeps_cpu_and_shared_model() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let cpu = Backend::Cpu.runtime_dir(root);
+        let cuda = Backend::Cuda.runtime_dir(root);
+        fs::create_dir_all(&cpu).unwrap();
+        fs::create_dir_all(&cuda).unwrap();
+        fs::write(cpu.join("whisper-server.exe"), b"cpu").unwrap();
+        fs::write(cuda.join("whisper-server.exe"), b"cuda").unwrap();
+        fs::write(cuda.join("ggml-cuda.dll"), b"cuda").unwrap();
+        fs::write(root.join(MODEL_NAME), b"shared model").unwrap();
+        fs::write(Backend::Cpu.marker(root), b"ready").unwrap();
+        fs::write(Backend::Cuda.marker(root), b"ready").unwrap();
+
+        remove_backend_at(root, Backend::Cuda).unwrap();
+
+        assert!(!cuda.exists());
+        assert!(!Backend::Cuda.marker(root).exists());
+        assert!(cpu.join("whisper-server.exe").is_file());
+        assert!(Backend::Cpu.marker(root).is_file());
+        assert!(root.join(MODEL_NAME).is_file());
     }
 
     #[test]
