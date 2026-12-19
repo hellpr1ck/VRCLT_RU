@@ -22,6 +22,13 @@ pub mod local_tts;
 mod source_gate;
 mod speech;
 
+/// Clean incomplete installs and interrupted deletions from a previous run.
+pub fn recover_interrupted_installs() -> Result<()> {
+    local_whisper::LocalWhisper::recover_interrupted_install()?;
+    local_tts::recover_interrupted_installs()?;
+    Ok(())
+}
+
 struct ComApartment;
 impl ComApartment {
     fn open() -> Result<Self> {
