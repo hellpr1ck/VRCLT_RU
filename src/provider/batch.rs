@@ -214,9 +214,13 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
         }
     };
 
-    // Load Argos lazily during translation. Missing local models must not
-    // prevent cloud providers from being tried first.
-    let local_argos = None;
+    // Try to keep the local Argos worker ready for the whole session.
+    // Missing Python/models are non-fatal: cloud translation still runs and
+    // the local error is reported only if the fallback chain reaches Argos.
+    let local_argos = match tokio::task::spawn_blocking(shared_argos_worker).await {
+        Ok(Ok(worker)) => Some(worker),
+        _ => None,
+    };
 
     let client = match Client::builder()
         .connect_timeout(Duration::from_secs(8))
