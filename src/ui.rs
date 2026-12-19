@@ -129,7 +129,7 @@ impl Studio {
                 None
             };
             if let Some(action) = action {
-                let quitting = matches!(action, Action::Quit);
+                let quitting = matches!(&action, Action::Quit);
                 let _ = menu_notify.send(action);
                 if !quitting {
                     menu_paint.send_viewport_cmd(ViewportCommand::Visible(true));
