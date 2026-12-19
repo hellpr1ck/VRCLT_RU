@@ -52,6 +52,7 @@ impl PiperVoiceInfo {
 }
 
 #[derive(Clone, Debug)]
+pub struct KokoroVoiceInfo {
     pub id: &'static str,
     pub language_code: &'static str,
     pub language_name: &'static str,
