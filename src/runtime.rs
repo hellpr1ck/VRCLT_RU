@@ -321,6 +321,8 @@ pub struct Lane {
     pub inbound: bool,
     pub rate: usize,
     pub translating: bool,
+    /// Capture discards speech until all selected engines have finished warming up.
+    pub pipeline_ready: AtomicBool,
     pub speech_filter: AtomicBool,
     pub level: AtomicU32,
     pub wake: Notify,
@@ -356,6 +358,7 @@ impl Lane {
             inbound,
             rate,
             translating,
+            pipeline_ready: AtomicBool::new(!translating),
             speech_filter: AtomicBool::new(false),
             level: AtomicU32::new(0),
             wake: Notify::new(),
@@ -626,6 +629,9 @@ impl Route {
             0.3
         });
         let lane = Arc::new(lane);
+        if translating {
+            lane.phase(Phase::Connecting);
+        }
         lane.speech_filter.store(
             cfg.b(Config::speech_filter_path(inbound)),
             Ordering::Relaxed,
