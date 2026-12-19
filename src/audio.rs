@@ -569,6 +569,9 @@ pub(crate) fn frame_processor<'a>(
             }
             return Ok(());
         }
+        if !startup_preroll.is_empty() {
+            preroll.append(&mut startup_preroll);
+        }
         let enabled = lane.speech_filter.load(Ordering::Relaxed);
         let source_open = match &mut source_gate {
             Some(gate) => Some(gate.process(frame)?),
