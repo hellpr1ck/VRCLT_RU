@@ -1,8 +1,9 @@
 # VRCLT settings. User keys stay in %LOCALAPPDATA%\\vrclt\\config.yaml.
-config_version: 10
+config_version: 11
 
 stt:
   provider: voicekit          # voicekit (cloud) | whisper (offline multilingual, punctuation)
+  whisper_backend: cpu        # cpu | cuda (NVIDIA)
 
 voicekit:
   api_key: ""                 # VOICEKIT_API_KEY
