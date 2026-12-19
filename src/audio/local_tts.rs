@@ -497,7 +497,7 @@ impl KokoroWorker {
         ensure!(self.child.try_wait()?.is_none(), "Процесс Kokoro неожиданно завершился");
         let request = json!({"text": text});
         serde_json::to_writer(&mut self.input, &request)?;
-        self.input.write_all(b"\\n")?;
+        self.input.write_all(b"\n")?;
         self.input.flush()?;
         let mut line = String::new();
         ensure!(self.output.read_line(&mut line)? > 0, "Kokoro остановился во время синтеза");
