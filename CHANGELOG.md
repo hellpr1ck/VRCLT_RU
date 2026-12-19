@@ -7,7 +7,7 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 Release artifacts are attached to [GitHub Releases](https://github.com/VRCLT/VRCLT/releases)
 as a Windows x64 executable and a ZIP, each with its SHA-256 checksum.
 
-## [Unreleased]
+## [2.2.3] - 2026-12-19
 
 - Show live download progress for Whisper, Kokoro, and Piper model installation. Non-download preparation steps now show an animated progress state rather than appearing idle.
 - Avoid starting the Argos/Python worker when a cloud translator is selected. If Argos is selected as the primary service it is started before listening; fallback starts it only if the fallback chain reaches Argos.
