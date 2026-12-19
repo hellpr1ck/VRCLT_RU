@@ -7,7 +7,6 @@ use parking_lot::Mutex;
 use reqwest::{Client, multipart};
 use serde_json::{Value, json};
 use std::{
-    fs,
     io::{BufRead, BufReader, Write},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{Arc, OnceLock, Weak},
@@ -198,7 +197,8 @@ fn set_lane_status(lane: &Lane, message: impl Into<String>) {
 
 pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
     let target_language = cfg.s(Config::target_path(lane.inbound));
-    let target_base = target_language.trim().to_ascii_lowercase()
+    let normalized_language = target_language.trim().to_ascii_lowercase();
+    let target_base = normalized_language
         .split(['-', '_']).next().unwrap_or("");
     // Russian TTS is intentionally disabled; Russian subtitles and translation still work.
     let speak = speak && target_base != "ru";
