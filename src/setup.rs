@@ -270,11 +270,6 @@ impl Environment {
                 .any(|name| matches_device(name, saved))
                 && !self.inputs.iter().any(|name| matches_device(name, saved)))
     }
-    pub fn cable_output_selected(&self, name: &str) -> bool {
-        self.cable_speakers
-            .iter()
-            .any(|device| matches_device(device, name))
-    }
     pub fn default_mic(&self) -> &str {
         if self.default_input.is_empty() || self.was_cable_mic(&self.default_input) {
             self.inputs.first().map_or("", String::as_str)
