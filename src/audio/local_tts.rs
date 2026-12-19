@@ -612,6 +612,15 @@ pub fn recover_interrupted_installs() -> Result<()> {
         cleanup_download_temps(&engine_root)?;
         cleanup_removing_files(&engine_root)?;
         remove_stale_artifact(&engine_root.join("runtime.installing"))?;
+
+        let runtime = engine_root.join("runtime");
+        let package = if engine == "kokoro" { "kokoro_onnx" } else { "piper_tts" };
+        let runtime_valid = runtime.join(package).is_dir()
+            && runtime.join("onnxruntime").is_dir();
+        if runtime.exists() && !runtime_valid {
+            remove_stale_artifact(&runtime)?;
+        }
+
         if engine == "piper" {
             let voices = engine_root.join("voices");
             cleanup_download_temps(&voices)?;
