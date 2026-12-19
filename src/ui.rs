@@ -168,8 +168,8 @@ impl Studio {
             .and_then(|icon| {
                 TrayIconBuilder::new()
                     .with_menu(Box::new(menu))
+                    // tray-icon 0.21.3 keeps the context menu on right-click by default.
                     .with_menu_on_left_click(false)
-                    .with_menu_on_right_click(true)
                     .with_icon(icon)
                     .with_tooltip("VRCLT")
                     .build()
