@@ -92,6 +92,15 @@ pub fn localized_voice_name(name: &str, lang: crate::labels::Lang) -> String {
 }
 
 pub fn localized_speaker_name(name: &str, lang: crate::labels::Lang) -> String {
+    if lang == crate::labels::Lang::En {
+        return name.to_owned();
+    }
+    let lower = name.trim().to_ascii_lowercase();
+    if let Some(number) = lower.strip_prefix("speaker ")
+        .or_else(|| lower.strip_prefix("speaker_"))
+    {
+        return format!("Спикер {}", number.trim());
+    }
     localized_voice_name(name, lang)
 }
 
@@ -271,12 +280,15 @@ fn russian_voice_name(name: &str) -> String {
         "norman" => Some("Норман"),
         "hfc_female" => Some("Женский голос HFC"),
         "hfc_male" => Some("Мужской голос HFC"),
-        "en_US-lessac-medium" => Some("Лессак"),
-        "en_US-lessac-high" => Some("Лессак"),
-        "en_US-amy-medium" => Some("Эми"),
-        "en_GB-alan-medium" => Some("Алан"),
-        "en_GB-alan-low" => Some("Алан"),
-        "en_GB-alan-high" => Some("Алан"),
+        "male" | "male voice" => Some("Мужской голос"),
+        "female" | "female voice" => Some("Женский голос"),
+        "default" | "default voice" => Some("По умолчанию"),
+        "en_us-lessac-medium" => Some("Лессак"),
+        "en_us-lessac-high" => Some("Лессак"),
+        "en_us-amy-medium" => Some("Эми"),
+        "en_gb-alan-medium" => Some("Алан"),
+        "en_gb-alan-low" => Some("Алан"),
+        "en_gb-alan-high" => Some("Алан"),
         _ => None,
     };
     if let Some(value) = known {
