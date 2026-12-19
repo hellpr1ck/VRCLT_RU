@@ -289,9 +289,14 @@ impl Studio {
         if self.load_error {
             return false;
         }
+        let translation_provider_changed =
+            c.s("/translation/provider") != self.cfg.s("/translation/provider");
         match c.save(&self.path) {
             Ok(()) => {
                 self.cfg = c;
+                if translation_provider_changed {
+                    *self.provider_override.lock() = None;
+                }
                 self.error.clear();
                 true
             }
@@ -373,6 +378,21 @@ impl Studio {
         }
         true
     }
+    fn persist_translation_provider(&mut self) {
+        let Some(provider) = self.provider_override.lock().clone() else {
+            return;
+        };
+        if provider == self.cfg.s("/translation/provider") {
+            *self.provider_override.lock() = None;
+            return;
+        }
+        let mut next = self.cfg.clone();
+        next.data["translation"]["provider"] = provider.into();
+        if self.save(next) {
+            self.draft.data["translation"]["provider"] =
+                self.cfg.data["translation"]["provider"].clone();
+        }
+    }
     fn retire_route(&mut self, i: usize) {
         if let Some(route) = self.routes[i].take() {
             let lane = route.lane.clone();
@@ -390,6 +410,7 @@ impl Studio {
         }
     }
     fn stop(&mut self) {
+        self.persist_translation_provider();
         for i in 0..2 {
             self.retire_route(i);
         }
@@ -484,6 +505,7 @@ impl Studio {
                 ctx.clone(),
                 self.echo.clone(),
                 captions,
+                self.provider_override.clone(),
             ));
         }
         self.update_vr();
@@ -676,6 +698,7 @@ impl Studio {
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {
+                            self.stop();
                             self.exiting = true;
                             ctx.send_viewport_cmd(ViewportCommand::Close);
                         }
@@ -1122,7 +1145,7 @@ impl Studio {
                     self.start(ctx);
                 }
                 if ui
-                    .button(l.t("서비스", "Services", "サービス", "服务"))
+                    .button(l.t("Параметры", "Settings", "設定", "设置"))
                     .clicked()
                 {
                     self.setup_page(1);
@@ -1504,6 +1527,19 @@ impl Studio {
             .join(" ")
             .trim()
             .to_string();
+            let provider_status = lane.provider_status.lock().clone();
+            if !provider_status.is_empty() {
+                let color = if provider_status.starts_with("Используется")
+                    || provider_status.starts_with("Переключено")
+                    || provider_status.starts_with("Using")
+                    || provider_status.starts_with("Switched")
+                {
+                    MINT
+                } else {
+                    ALERT
+                };
+                ui.colored_label(color, provider_status);
+            }
             let network = lane.issue.lock().clone();
             if !audio.is_empty() || !network.is_empty() {
                 let (s, n) = if !audio.is_empty() {
@@ -1655,6 +1691,16 @@ impl eframe::App for Studio {
                 Action::Show => {
                     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(ViewportCommand::Focus);
+                }
+                Action::OpenSettings => self.setup_page(1),
+                Action::StopSession => {
+                    self.stop();
+                    self.start_vr(ctx);
+                }
+                Action::Quit => {
+                    self.stop();
+                    self.exiting = true;
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
                 Action::Hold(v) => {
                     if self.held != v {
