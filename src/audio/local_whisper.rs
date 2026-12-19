@@ -14,6 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex as AsyncMutex;
+use std::sync::mpsc::Sender;
+use super::install::{InstallProgress, report_progress};
 
 const CPU_RUNTIME_URL: &str =
     "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip";
@@ -153,7 +155,11 @@ impl LocalWhisper {
     }
 
     /// Download the common tiny model and the selected CPU/CUDA runtime.
-    pub async fn install(backend: Backend) -> Result<()> {
+    pub async fn install(
+        backend: Backend,
+        progress: Option<Sender<InstallProgress>>,
+    ) -> Result<()> {
+        report_progress(progress.as_ref(), "Подготовка Whisper", 0, None);
         let _guard = START_LOCK.get_or_init(|| AsyncMutex::new(())).lock().await;
         ensure!(
             !SHARED_SERVER
@@ -190,6 +196,8 @@ impl LocalWhisper {
                 MODEL_SHA256,
                 "Whisper tiny model",
                 &root,
+                progress.as_ref(),
+                "Загрузка модели Whisper",
             )
             .await?;
             let destination = model_path.clone();
@@ -225,6 +233,11 @@ impl LocalWhisper {
                     Backend::Cuda => "Whisper CUDA runtime",
                 },
                 &root,
+                progress.as_ref(),
+                match backend {
+                    Backend::Cpu => "Загрузка Whisper CPU",
+                    Backend::Cuda => "Загрузка Whisper CUDA",
+                },
             )
             .await?;
 
@@ -265,6 +278,7 @@ impl LocalWhisper {
         }
 
         ensure!(Self::is_installed(backend)?, "Whisper не прошёл проверку установки");
+        report_progress(progress.as_ref(), "Whisper установлен", 1, Some(1));
         Ok(())
     }
 
@@ -574,15 +588,19 @@ async fn download_verified_to_temp(
     expected_sha256: &str,
     label: &str,
     directory: &Path,
+    progress: Option<&Sender<InstallProgress>>,
+    progress_stage: &str,
 ) -> Result<tempfile::NamedTempFile> {
     let client = Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(900))
         .build()?;
     let mut response = client.get(url).send().await?.error_for_status()?;
-    if let Some(size) = response.content_length() {
+    let content_length = response.content_length();
+    if let Some(size) = content_length {
         ensure!(size <= max_bytes as u64, "{label}: файл превышает допустимый размер");
     }
+    report_progress(progress, progress_stage, 0, content_length);
 
     let mut stage = tempfile::NamedTempFile::new_in(directory)?;
     let mut hasher = Sha256::new();
@@ -592,6 +610,7 @@ async fn download_verified_to_temp(
         ensure!(total <= max_bytes, "{label}: файл превышает допустимый размер");
         hasher.update(&chunk);
         stage.write_all(&chunk)?;
+        report_progress(progress, progress_stage, total as u64, content_length);
     }
     ensure!(total > 0, "{label}: файл пуст");
     stage.as_file().sync_all()?;
