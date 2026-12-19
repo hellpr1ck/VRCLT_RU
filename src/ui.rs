@@ -345,9 +345,9 @@ impl Studio {
             let stt = c.s("/stt/provider");
             voicekit_required |= stt == "voicekit"
                 || (speaks && c.s("/tts/provider") == "voicekit");
-            if stt == "vosk"
-                || (c.s("/translation/provider") == "argos" && stt != "whisper")
-            {
+            let fixed_source_required = stt == "vosk"
+                || (inbound && c.s("/translation/provider") == "argos" && stt != "whisper");
+            if fixed_source_required {
                 let source = c.s(Config::source_path(inbound));
                 if !matches!(source, "ru" | "en") {
                     return Err((1, "Для Vosk и Argos укажи исходный язык: русский или английский.".into()));
