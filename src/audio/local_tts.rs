@@ -882,6 +882,9 @@ async fn download_file(
         ensure!(actual.eq_ignore_ascii_case(expected), "{stage}: SHA-256 не совпадает");
     }
     temp.as_file().sync_all()?;
+    if destination.exists() {
+        fs::remove_file(destination)?;
+    }
     temp.persist(destination).map_err(|error| error.error)?;
     Ok(())
 }
