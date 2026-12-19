@@ -374,7 +374,7 @@ mod tests {
 
             let cfg = Config::load(&path).unwrap();
             assert_eq!(cfg.s("/translation/provider"), "google");
-            assert_eq!(cfg.data["config_version"].as_u64(), Some(11));
+            assert_eq!(cfg.data["config_version"].as_u64(), Some(12));
         }
     }
 
@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(cfg.engine(false), "voicekit");
         cfg.data["stt"]["provider"] = "whisper".into();
         cfg.data["translation"]["provider"] = "argos".into();
-        cfg.data["tts"]["provider"] = "rhvoice".into();
+        cfg.data["tts"]["provider"] = "piper".into();
         assert_eq!(cfg.s("/stt/provider"), "whisper");
         assert_eq!(cfg.s("/translation/provider"), "argos");
         assert_eq!(cfg.s("/tts/provider"), "piper");
@@ -424,7 +424,7 @@ mod tests {
         assert_eq!(cfg.s("/stt/provider"), "whisper");
         assert_eq!(cfg.s("/outbound/source_language"), "auto");
         assert_eq!(cfg.s("/inbound/source_language"), "auto");
-        assert_eq!(cfg.data["config_version"].as_u64(), Some(11));
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(12));
     }
 
     #[test]
@@ -441,7 +441,7 @@ mod tests {
         assert_eq!(cfg.s("/stt/provider"), "whisper");
         assert_eq!(cfg.s("/outbound/source_language"), "auto");
         assert_eq!(cfg.s("/inbound/source_language"), "auto");
-        assert_eq!(cfg.data["config_version"].as_u64(), Some(11));
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(12));
     }
 
     #[test]
