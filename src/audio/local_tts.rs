@@ -945,7 +945,7 @@ fn find_python_launcher(minimum_python_minor: u32) -> Result<(String, Vec<String
     );
     for (program, prefix) in candidates {
         let mut command = Command::new(&program);
-        command.args(&prefix).args(["-c", &check])
+        command.args(&prefix).arg("-c").arg(&check)
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         hide_console(&mut command);
