@@ -38,6 +38,11 @@ impl ArgosWorker {
 
         for (program, launcher) in [("python", false), ("py", true)] {
             let mut command = Command::new(program);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                command.creation_flags(0x0800_0000);
+            }
             if launcher {
                 command.args(["-3", "-u", "-c", SCRIPT]);
             } else {
@@ -179,99 +184,18 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
         return;
     }
 
-    let local_asr = if stt_provider == "vosk" {
-        let language = cfg.s(Config::source_path(lane.inbound)).to_owned();
-        if language.is_empty() || language == "auto" {
-            *lane.issue.lock() = "Для Vosk укажи исходный язык: русский или английский".into();
-            lane.phase(Phase::Stopped);
-            return;
-        }
-        let english = cfg.s("/ui/lang") == "en";
-        lane.phase(Phase::Connecting);
-        set_lane_status(
-            &lane,
-            if english {
-                "Installing the local Vosk model (first run may download files)..."
-            } else {
-                "Установка локальной модели Vosk (при первом запуске скачиваются файлы)..."
-            },
-        );
-        match tokio::time::timeout(
-            Duration::from_secs(600),
-            crate::audio::local_asr::LocalAsr::install(&language),
-        )
-        .await
-        {
-            Ok(Ok(_)) => {}
-            Ok(Err(error)) => {
-                *lane.provider_status.lock() = String::new();
-                *lane.issue.lock() = format!("Не удалось установить Vosk: {error:#}");
-                lane.phase(Phase::Stopped);
-                return;
-            }
-            Err(_) => {
-                *lane.provider_status.lock() = String::new();
-                *lane.issue.lock() =
-                    "Установка Vosk не завершилась за 10 минут. Проверь подключение и повтори запуск.".into();
-                lane.phase(Phase::Stopped);
-                return;
-            }
-        }
-        set_lane_status(
-            &lane,
-            if english { "Loading the Vosk recognition model..." } else { "Загрузка модели распознавания Vosk..." },
-        );
-        let open_language = language.clone();
-        match tokio::task::spawn_blocking(move || {
-            crate::audio::local_asr::LocalAsr::open(&open_language)
-        })
-        .await
-        {
-            Ok(Ok(asr)) => Some(Arc::new(asr)),
-            Ok(Err(error)) => {
-                *lane.provider_status.lock() = String::new();
-                *lane.issue.lock() = format!("Vosk: {error:#}");
-                lane.phase(Phase::Stopped);
-                return;
-            }
-            Err(error) => {
-                *lane.provider_status.lock() = String::new();
-                *lane.issue.lock() = format!("Vosk: {error}");
-                lane.phase(Phase::Stopped);
-                return;
-            }
-        }
-    } else if stt_provider == "voicekit" && lane.inbound {
-        // Optional English Vosk fallback is kept only for incoming captions.
-        // The microphone lane uses language auto-detection and fails closed.
-        let language = "en".to_owned();
-        match crate::audio::local_asr::LocalAsr::install(&language).await {
-            Ok(_) => match tokio::task::spawn_blocking(move || {
-                crate::audio::local_asr::LocalAsr::open(&language)
-            }).await {
-                Ok(Ok(asr)) => Some(Arc::new(asr)),
-                _ => None,
-            },
-            Err(_) => None,
-        }
-    } else {
-        None
-    };
-
-    let needs_whisper = stt_provider == "whisper"
-        || (!lane.inbound && stt_provider == "vosk");
-    let local_whisper = if needs_whisper {
+    let local_whisper = if stt_provider == "whisper" {
         lane.phase(Phase::Connecting);
         set_lane_status(
             &lane,
             if cfg.s("/ui/lang") == "en" {
-                "Preparing Whisper tiny: checking/downloading the ~78 MB model on first run..."
+                "Checking Whisper..."
             } else {
-                "Подготовка Whisper tiny: проверка/загрузка модели около 78 МБ при первом запуске..."
+                "Проверка Whisper..."
             },
         );
         match tokio::time::timeout(
-            Duration::from_secs(600),
+            Duration::from_secs(120),
             crate::audio::local_whisper::LocalWhisper::shared(),
         )
         .await
@@ -288,8 +212,7 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
             }
             Err(_) => {
                 *lane.provider_status.lock() = String::new();
-                *lane.issue.lock() =
-                    "Whisper не запустился за 10 минут. Проверь загрузку модели и повтори запуск.".into();
+                *lane.issue.lock() = "Проверка Whisper превысила лимит ожидания 2 минуты.".into();
                 lane.phase(Phase::Stopped);
                 return;
             }
@@ -323,7 +246,6 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
     let worker_cfg = cfg.clone();
     let worker_lane = lane.clone();
     let worker_client = client.clone();
-    let worker_asr = local_asr.clone();
     let worker_argos = local_argos.clone();
     let worker_whisper = local_whisper.clone();
     // A JoinSet owns the phrase worker. If the route is stopped and this future is
@@ -342,7 +264,6 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
                 &key,
                 &pcm,
                 speak,
-                worker_asr.clone(),
                 worker_argos.clone(),
                 worker_whisper.clone(),
             )
@@ -414,14 +335,11 @@ async fn process_utterance(
     voicekit_key: &str,
     pcm: &[u8],
     speak: bool,
-    local_asr: Option<Arc<crate::audio::local_asr::LocalAsr>>,
     local_argos: Option<Arc<Mutex<ArgosWorker>>>,
     local_whisper: Option<Arc<crate::audio::local_whisper::LocalWhisper>>,
 ) -> Result<()> {
     let stt_provider = cfg.s("/stt/provider");
-    let whisper_result = if stt_provider == "whisper"
-        || (!lane.inbound && stt_provider == "vosk")
-    {
+    let whisper_result = if stt_provider == "whisper" {
         let whisper = local_whisper.context("Локальная модель Whisper не загружена")?;
         let result = whisper.transcribe(pcm16_wav(pcm, SAMPLE_RATE)).await?;
         // Never translate microphone phrases unless the audio itself is
@@ -438,17 +356,6 @@ async fn process_utterance(
         "whisper" => {
             let result = whisper_result.context("Whisper не вернул результат распознавания")?;
             (result.text, result.language, result.confidence)
-        }
-        "vosk" => {
-            let asr = local_asr.context("Локальная модель Vosk не загружена")?;
-            let audio = pcm.to_vec();
-            let text = tokio::task::spawn_blocking(move || asr.transcribe(&audio)).await??;
-            let confidence = whisper_result.as_ref().and_then(|result| result.confidence);
-            (
-                text,
-                cfg.s(Config::source_path(lane.inbound)).to_owned(),
-                confidence,
-            )
         }
         _ => {
             let wav = pcm16_wav(pcm, SAMPLE_RATE);
@@ -509,21 +416,6 @@ async fn process_utterance(
 
             match online {
                 Ok(result) => result,
-                Err(primary) if lane.inbound => {
-                    if let Some(asr) = local_asr.clone() {
-                        let audio = pcm.to_vec();
-                        let fallback =
-                            tokio::task::spawn_blocking(move || asr.transcribe(&audio)).await??;
-                        if fallback.trim().is_empty() {
-                            return Err(anyhow!(
-                                "Voice Kit failed ({primary:#}); Vosk fallback returned empty text"
-                            ));
-                        }
-                        (fallback, "en".to_owned(), None)
-                    } else {
-                        return Err(primary);
-                    }
-                }
                 Err(primary) => return Err(primary),
             }
         }
@@ -972,7 +864,13 @@ $phrase = [System.IO.File]::ReadAllText($env:VRCLT_TTS_TEXT, [System.Text.Encodi
 $s.Speak($phrase)
 $s.Dispose()
 "#;
-        let status = Command::new("powershell.exe")
+        let mut powershell = Command::new("powershell.exe");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            powershell.creation_flags(0x0800_0000);
+        }
+        let status = powershell
             .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
             .env("VRCLT_TTS_CULTURE", locale)
             .env("VRCLT_TTS_TEXT", &text_path)
