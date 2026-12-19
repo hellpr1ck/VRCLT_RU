@@ -30,7 +30,7 @@ pub fn key_rejected(detail: &str) -> bool {
 }
 
 pub async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
-    let needs_voicekit = cfg.s("/stt/provider") != "vosk"
+    let needs_voicekit = cfg.s("/stt/provider") == "voicekit"
         || (speak && cfg.s("/tts/provider") == "voicekit");
     if needs_voicekit && cfg.key("voicekit").is_empty() {
         *lane.issue.lock() = "Не заполнен ключ Voice Kit".into();
