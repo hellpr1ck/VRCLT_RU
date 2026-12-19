@@ -158,6 +158,10 @@ impl Studio {
         let ctx = &cc.egui_ctx;
         platform::register_console(cc);
         setup(ctx);
+        let recovery_error = audio::recover_interrupted_installs()
+            .err()
+            .map(|error| format!("Не удалось завершить очистку прошлой установки: {error:#}"))
+            .unwrap_or_default();
         let config = Config::load(&path);
         let error = config
             .as_ref()
@@ -282,7 +286,7 @@ impl Studio {
             install_progress_sample_bytes: 0,
             install_speed_bytes_per_sec: 0.0,
             install_name: String::new(),
-            install_status: String::new(),
+            install_status: recovery_error,
             piper_catalog: Vec::new(),
             piper_catalog_rx: None,
             piper_catalog_error: String::new(),
@@ -2404,11 +2408,7 @@ impl eframe::App for Studio {
             self.install_progress_sample_at = None;
             self.install_speed_bytes_per_sec = 0.0;
             self.install_status = match result {
-                Ok(()) => format!(
-                    "{}: {}.",
-                    self.install_name,
-                    self.lang.t("установлено", "installed", "", "")
-                ),
+                Ok(()) => String::new(),
                 Err(error) => format!(
                     "{} {}: {error}",
                     self.lang.t("Ошибка установки", "Installation failed for", "", ""),
