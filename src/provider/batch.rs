@@ -203,7 +203,9 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
         );
         match tokio::time::timeout(
             Duration::from_secs(120),
-            crate::audio::local_whisper::LocalWhisper::shared(),
+            crate::audio::local_whisper::LocalWhisper::shared(
+                crate::audio::local_whisper::Backend::from_setting(cfg.s("/stt/whisper_backend")),
+            ),
         )
         .await
         {
