@@ -1041,7 +1041,7 @@ impl Studio {
     }
 
     fn begin_piper_catalog_load(&mut self) {
-        if self.piper_catalog_rx.is_some() || !self.piper_catalog.is_empty() {
+        if self.piper_catalog_rx.is_some() || !self.piper_catalog.is_empty() || !self.piper_catalog_error.is_empty() {
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -1130,9 +1130,12 @@ impl Studio {
     fn piper_tts_controls(&mut self, ui: &mut Ui, ctx: &Context) {
         use crate::audio::local_tts::{self, PiperVoiceInfo};
 
-        self.begin_piper_catalog_load();
-        if let Some(rx) = &self.piper_catalog_rx {
-            match rx.try_recv() {
+        if self.piper_catalog.is_empty() && self.piper_catalog_error.is_empty() {
+            self.begin_piper_catalog_load();
+        }
+        let catalog_result = self.piper_catalog_rx.as_ref().map(|rx| rx.try_recv());
+        if let Some(result) = catalog_result {
+            match result {
                 Ok(Ok(voices)) => {
                     self.piper_catalog = voices;
                     self.piper_catalog_rx = None;
@@ -1155,6 +1158,10 @@ impl Studio {
         if self.piper_catalog.is_empty() {
             if !self.piper_catalog_error.is_empty() {
                 ui.colored_label(ALERT, &self.piper_catalog_error);
+                if ui.button("Повторить загрузку списка").clicked() {
+                    self.piper_catalog_error.clear();
+                    self.begin_piper_catalog_load();
+                }
             }
             return;
         }
@@ -2055,23 +2062,29 @@ impl Studio {
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         apply_scripts(ctx, Scripts::of(&self.cfg, self.lang));
-        let install_result = self.whisper_install_rx.as_ref().and_then(|rx| match rx.try_recv() {
+        if let Some(rx) = &self.install_progress_rx {
+            while let Ok(progress) = rx.try_recv() {
+                self.install_progress = progress;
+            }
+        }
+        let install_result = self.install_rx.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(result) => Some(result),
             Err(mpsc::TryRecvError::Disconnected) => {
-                Some(Err("Установщик Whisper завершился без результата.".into()))
+                Some(Err("Установщик завершился без результата.".into()))
             }
             Err(mpsc::TryRecvError::Empty) => None,
         });
         if let Some(result) = install_result {
-            self.whisper_install_rx = None;
-            self.whisper_install_backend = None;
-            self.whisper_status = match result {
-                Ok(()) => "Whisper установлен.".into(),
-                Err(error) => format!("Ошибка установки: {error}"),
+            self.install_rx = None;
+            self.install_progress_rx = None;
+            self.install_status = match result {
+                Ok(()) => format!("{}: установлено.", self.install_name),
+                Err(error) => format!("Ошибка установки {}: {error}", self.install_name),
             };
+            self.install_name.clear();
         }
-        if self.whisper_install_rx.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(250));
+        if self.install_rx.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(120));
         }
         if !self.exiting {
             self.updates
