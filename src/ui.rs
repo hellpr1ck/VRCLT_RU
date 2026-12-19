@@ -1075,7 +1075,7 @@ impl Studio {
 
         let languages = local_tts::kokoro_languages();
         let mut language = self.draft.s("/tts/kokoro_language").to_owned();
-        if !languages.iter().any(|(code, _)| *code == language) {
+        if !languages.iter().any(|(code, _)| *code == language.as_str()) {
             language = "en-US".to_owned();
         }
         let voices = KOKORO_VOICES.iter()
@@ -1250,6 +1250,9 @@ impl Studio {
         });
         if let Some(voice) = selected.as_ref().filter(|voice| !voice.speakers.is_empty()) {
             let mut speaker = self.draft.n("/tts/piper_speaker", 0.0).max(0.0) as u32;
+            if !voice.speakers.iter().any(|item| item.0 == speaker) {
+                speaker = voice.speakers.first().map(|item| item.0).unwrap_or(0);
+            }
             ui.horizontal(|ui| {
                 ui.label("Вариант голоса");
                 ComboBox::from_id_salt("piper-speaker")
@@ -1276,18 +1279,20 @@ impl Studio {
 
     fn engine_form(&mut self, ui: &mut Ui, ctx: &Context) {
         let mut stt = self.draft.s("/stt/provider").to_owned();
-        ui.horizontal(|ui| {
-            ui.label("Распознавание");
-            ComboBox::from_id_salt("stt-provider")
-                .selected_text(if stt == "whisper" {
-                    "Whisper tiny — локально"
-                } else {
-                    "Voice Kit — облако"
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut stt, "voicekit".into(), "Voice Kit — облако");
-                    ui.selectable_value(&mut stt, "whisper".into(), "Whisper tiny — локально");
-                });
+        ui.add_enabled_ui(self.install_rx.is_none(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Распознавание");
+                ComboBox::from_id_salt("stt-provider")
+                    .selected_text(if stt == "whisper" {
+                        "Whisper tiny — локально"
+                    } else {
+                        "Voice Kit — облако"
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut stt, "voicekit".into(), "Voice Kit — облако");
+                        ui.selectable_value(&mut stt, "whisper".into(), "Whisper tiny — локально");
+                    });
+            });
         });
         self.draft.data["stt"]["provider"] = stt.clone().into();
         self.draft.data["outbound"]["source_language"] = "auto".into();
@@ -1332,19 +1337,21 @@ impl Studio {
 
         ui.add_space(6.);
         let mut tts = self.draft.s("/tts/provider").to_owned();
-        ui.horizontal(|ui| {
-            ui.label("Озвучка");
-            ComboBox::from_id_salt("tts-provider")
-                .selected_text(match tts.as_str() {
-                    "voicekit" => "Voice Kit — облако",
-                    "kokoro" => "Kokoro — локально",
-                    _ => "Piper — локально",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut tts, "piper".into(), "Piper — локально");
-                    ui.selectable_value(&mut tts, "kokoro".into(), "Kokoro — локально");
-                    ui.selectable_value(&mut tts, "voicekit".into(), "Voice Kit — облако");
-                });
+        ui.add_enabled_ui(self.install_rx.is_none(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Озвучка");
+                ComboBox::from_id_salt("tts-provider")
+                    .selected_text(match tts.as_str() {
+                        "voicekit" => "Voice Kit — облако",
+                        "kokoro" => "Kokoro — локально",
+                        _ => "Piper — локально",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut tts, "piper".into(), "Piper — локально");
+                        ui.selectable_value(&mut tts, "kokoro".into(), "Kokoro — локально");
+                        ui.selectable_value(&mut tts, "voicekit".into(), "Voice Kit — облако");
+                    });
+            });
         });
         self.draft.data["tts"]["provider"] = tts.clone().into();
         match tts.as_str() {
