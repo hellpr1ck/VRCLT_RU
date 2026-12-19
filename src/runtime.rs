@@ -362,7 +362,8 @@ impl Lane {
             speech_filter: AtomicBool::new(false),
             level: AtomicU32::new(0),
             wake: Notify::new(),
-            input: AudioQueue::new(rate * 2 * 6),
+            // Buffer up to 30 seconds so the first phrase survives a cold model startup.
+            input: AudioQueue::new(rate * 2 * 30),
             tts: Arc::new(AudioQueue::new(24000 * 2 * 45)),
             monitor: Mutex::default(),
             voice_volume: AtomicU32::new(100),
