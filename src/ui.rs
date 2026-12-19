@@ -1001,8 +1001,6 @@ impl Studio {
         } else {
             self.draft.data["outbound"]["source_language"] = "auto".into();
             self.draft.data["inbound"]["source_language"] = "auto".into();
-            hint(ui, "Whisper tiny — локальное мультиязычное распознавание с пунктуацией. Микрофон переводится только при уверенном определении русского языка; английская и другая речь пропускается.");
-            hint(ui, "Whisper использует один поток CPU и пониженный приоритет Windows, чтобы меньше мешать игре.");
             self.whisper_model_controls(ui, ctx);
         }
 
