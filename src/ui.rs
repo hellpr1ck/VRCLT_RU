@@ -168,6 +168,8 @@ impl Studio {
             .and_then(|icon| {
                 TrayIconBuilder::new()
                     .with_menu(Box::new(menu))
+                    .with_menu_on_left_click(false)
+                    .with_menu_on_right_click(true)
                     .with_icon(icon)
                     .with_tooltip("VRCLT")
                     .build()
@@ -425,6 +427,15 @@ impl Studio {
             past.extend(transcript.pending.drain(..).map(|p| (p.started, p.caption)));
             past.drain(..past.len().saturating_sub(20));
         }
+    }
+    fn request_quit(&mut self, ctx: &Context) {
+        if self.exiting {
+            return;
+        }
+        self.exiting = true;
+        self.stop();
+        crate::platform::terminate_child_processes();
+        ctx.send_viewport_cmd(ViewportCommand::Close);
     }
     fn stop(&mut self) {
         self.persist_translation_provider();
@@ -715,9 +726,7 @@ impl Studio {
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked()
                         {
-                            self.stop();
-                            self.exiting = true;
-                            ctx.send_viewport_cmd(ViewportCommand::Close);
+                            self.request_quit(ctx);
                         }
                         let (rule, _) = ui.allocate_exact_size(vec2(1., 16.), Sense::hover());
                         ui.painter().vline(
@@ -1782,11 +1791,7 @@ impl eframe::App for Studio {
                     self.stop();
                     self.start_vr(ctx);
                 }
-                Action::Quit => {
-                    self.stop();
-                    self.exiting = true;
-                    ctx.send_viewport_cmd(ViewportCommand::Close);
-                }
+                Action::Quit => self.request_quit(ctx),
                 Action::Hold(v) => {
                     if self.held != v {
                         self.held = v;
@@ -1990,5 +1995,16 @@ impl eframe::App for Studio {
         self.vr.take();
         self.stop();
         self.updates.install(false);
+    }
+}
+
+
+impl Drop for Studio {
+    fn drop(&mut self) {
+        if !self.exiting {
+            self.exiting = true;
+            self.stop();
+            crate::platform::terminate_child_processes();
+        }
     }
 }
