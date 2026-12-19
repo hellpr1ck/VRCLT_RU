@@ -387,7 +387,7 @@ impl Studio {
                 }
             }
             if speaks && matches!(c.s("/tts/provider"), "kokoro" | "piper") {
-                let (language, voice, installed) = if c.s("/tts/provider") == "kokoro" {
+                let (language, _voice, installed) = if c.s("/tts/provider") == "kokoro" {
                     let voice = c.s("/tts/kokoro_voice");
                     (c.s("/tts/kokoro_language"), voice, crate::audio::local_tts::kokoro_voice_installed(voice))
                 } else {
