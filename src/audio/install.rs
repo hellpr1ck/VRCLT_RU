@@ -122,3 +122,65 @@ pub fn cleanup_removing_files(directory: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_removes_only_vrclt_download_temps() {
+        let temp = tempfile::tempdir().unwrap();
+        let partial = temp.path().join(format!("{TEMP_DOWNLOAD_PREFIX}abc.tmp"));
+        let keep = temp.path().join("voices.json");
+        fs::write(&partial, b"partial download").unwrap();
+        fs::write(&keep, b"valid cache").unwrap();
+
+        cleanup_download_temps(temp.path()).unwrap();
+
+        assert!(!partial.exists());
+        assert_eq!(fs::read(keep).unwrap(), b"valid cache");
+    }
+
+    #[test]
+    fn file_removal_is_complete_and_idempotent() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("voice.bin");
+        fs::write(&file, b"voice").unwrap();
+
+        remove_file_transactionally(&file).unwrap();
+        remove_file_transactionally(&file).unwrap();
+
+        assert!(!file.exists());
+        assert!(!temp.path().join("voice.bin.removing").exists());
+    }
+
+    #[test]
+    fn directory_removal_is_complete_and_idempotent() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join("runtime");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("engine.dll"), b"engine").unwrap();
+
+        remove_directory_transactionally(&directory).unwrap();
+        remove_directory_transactionally(&directory).unwrap();
+
+        assert!(!directory.exists());
+        assert!(!temp.path().join("runtime.removing").exists());
+    }
+
+    #[test]
+    fn startup_cleanup_removes_orphaned_removal_tombstones() {
+        let temp = tempfile::tempdir().unwrap();
+        let file_tombstone = temp.path().join("voice.bin.removing");
+        let directory_tombstone = temp.path().join("runtime.removing");
+        fs::write(&file_tombstone, b"partial removal").unwrap();
+        fs::create_dir_all(&directory_tombstone).unwrap();
+        fs::write(directory_tombstone.join("partial.dll"), b"partial").unwrap();
+
+        cleanup_removing_files(temp.path()).unwrap();
+
+        assert!(!file_tombstone.exists());
+        assert!(!directory_tombstone.exists());
+    }
+}
