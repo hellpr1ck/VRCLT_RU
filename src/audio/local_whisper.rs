@@ -678,6 +678,38 @@ fn migrate_legacy_install(source: &Path, target: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Copy a directory tree when a rename cannot cross filesystem boundaries.
+fn copy_directory(source: &Path, destination: &Path) -> Result<()> {
+    ensure!(
+        source.is_dir(),
+        "Каталог старой сборки Whisper не найден: {}",
+        source.display()
+    );
+    fs::create_dir_all(destination)?;
+
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let source_path = entry.path();
+        let destination_path = destination.join(entry.file_name());
+        let file_type = entry.file_type()?;
+
+        if file_type.is_dir() {
+            copy_directory(&source_path, &destination_path)?;
+        } else if file_type.is_file() {
+            fs::copy(&source_path, &destination_path).with_context(|| {
+                format!("Не удалось скопировать файл {}", source_path.display())
+            })?;
+        } else {
+            bail!(
+                "В сборке Whisper найден неподдерживаемый тип файла: {}",
+                source_path.display()
+            );
+        }
+    }
+
+    Ok(())
+}
+
 fn cuda_device_info() -> Result<String> {
     let mut candidates = Vec::new();
     if let Some(windows) = std::env::var_os("WINDIR") {
