@@ -1,4 +1,4 @@
-//! Optional offline multilingual speech recognition using whisper.cpp tiny.
+//! Optional offline multilingual speech recognition using whisper.cpp base.
 use anyhow::{Context, Result, bail, ensure};
 use parking_lot::Mutex;
 use reqwest::{Client, multipart};
@@ -29,11 +29,13 @@ const CUDA_RUNTIME_URL: &str =
 const CUDA_RUNTIME_SHA256: &str =
     "34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039";
 const MODEL_URL: &str =
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/0b364b566045a405be7225ee1e415a073e04da77/ggml-base.bin";
 const MODEL_SHA256: &str =
-    "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21";
-const MODEL_NAME: &str = "ggml-tiny.bin";
-const MODEL_MAX_BYTES: usize = 90 * 1024 * 1024;
+    "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe";
+const MODEL_NAME: &str = "ggml-base.bin";
+const LEGACY_MODEL_NAME: &str = "ggml-tiny.bin";
+const MODEL_MIN_BYTES: u64 = 140 * 1024 * 1024;
+const MODEL_MAX_BYTES: usize = 160 * 1024 * 1024;
 const CPU_RUNTIME_MAX_BYTES: usize = 20 * 1024 * 1024;
 const CPU_RUNTIME_MAX_UNPACKED: u64 = 50 * 1024 * 1024;
 const CUDA_RUNTIME_MAX_BYTES: usize = 800 * 1024 * 1024;
@@ -157,7 +159,7 @@ impl LocalWhisper {
         Ok(server)
     }
 
-    /// Download the common tiny model and the selected CPU/CUDA runtime.
+    /// Download the common multilingual base model and selected CPU/CUDA runtime.
     pub async fn install(
         backend: Backend,
         progress: Option<Sender<InstallProgress>>,
@@ -197,7 +199,7 @@ impl LocalWhisper {
                 MODEL_URL,
                 MODEL_MAX_BYTES,
                 MODEL_SHA256,
-                "Whisper tiny model",
+                "Whisper base model",
                 &root,
                 progress.as_ref(),
                 "Загрузка модели Whisper",
@@ -290,18 +292,9 @@ impl LocalWhisper {
         }
 
         ensure!(Self::is_installed(backend)?, "Whisper не прошёл проверку установки");
+        remove_stale_artifact(&root.join(LEGACY_MODEL_NAME))?;
         report_progress(progress.as_ref(), "Whisper установлен", 1, Some(1));
         Ok(())
-    }
-
-    pub fn is_model_installed() -> Result<bool> {
-        let root = data_root()?;
-        if !root.join("model.complete").is_file() {
-            return Ok(false);
-        }
-        Ok(fs::metadata(root.join(MODEL_NAME))
-            .map(|metadata| metadata.len() >= 70 * 1024 * 1024)
-            .unwrap_or(false))
     }
 
     pub fn is_installed(backend: Backend) -> Result<bool> {
@@ -311,7 +304,7 @@ impl LocalWhisper {
         }
         let model = root.join(MODEL_NAME);
         if !fs::metadata(model)
-            .map(|metadata| metadata.len() >= 70 * 1024 * 1024)
+            .map(|metadata| metadata.len() >= MODEL_MIN_BYTES)
             .unwrap_or(false)
         {
             return Ok(false);
@@ -335,16 +328,6 @@ impl LocalWhisper {
         );
         let root = data_root()?;
         remove_backend_at(&root, backend)
-    }
-
-    pub fn uninstall() -> Result<()> {
-        ensure!(
-            !SHARED_SERVER
-                .get()
-                .is_some_and(|cache| cache.lock().upgrade().is_some()),
-            "Останови перевод перед удалением Whisper"
-        );
-        remove_directory_transactionally(&data_root()?)
     }
 
     /// Recover incomplete downloads, extraction folders, and interrupted removals.
@@ -388,7 +371,7 @@ impl LocalWhisper {
         let model = root.join(MODEL_NAME);
         let model_marker = root.join("model.complete");
         let model_size_valid = fs::metadata(&model)
-            .map(|metadata| metadata.len() >= 70 * 1024 * 1024)
+            .map(|metadata| metadata.len() >= MODEL_MIN_BYTES)
             .unwrap_or(false);
         if model_marker.is_file() && !model_size_valid {
             remove_stale_artifact(&model_marker)?;
@@ -401,6 +384,9 @@ impl LocalWhisper {
             } else {
                 remove_stale_artifact(&model)?;
             }
+        }
+        if fs::metadata(&model).is_ok_and(|metadata| metadata.len() >= MODEL_MIN_BYTES) {
+            remove_stale_artifact(&root.join(LEGACY_MODEL_NAME))?;
         }
         Ok(())
     }
@@ -512,6 +498,10 @@ impl LocalWhisper {
         let form = multipart::Form::new()
             .part("file", file)
             .text("language", "auto")
+            // Compare multiple complete word sequences for acoustically similar words.
+            .text("beam_size", "5")
+            // Keep linguistic context between segments in longer phrases.
+            .text("no_context", "false")
             .text("response_format", "verbose_json")
             .text("no_timestamps", "true");
 
