@@ -900,21 +900,23 @@ impl Studio {
         use crate::audio::local_whisper::{Backend, LocalWhisper};
 
         let mut selected = self.draft.s("/stt/whisper_backend").to_owned();
-        ui.horizontal(|ui| {
-            ui.label("Движок");
-            ComboBox::from_id_salt("whisper-backend")
-                .selected_text(if selected == "cuda" { "NVIDIA CUDA" } else { "CPU" })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut selected, "cpu".into(), "CPU");
-                    ui.selectable_value(&mut selected, "cuda".into(), "NVIDIA CUDA");
-                });
+        let busy = self.running || self.whisper_install_rx.is_some();
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Движок");
+                ComboBox::from_id_salt("whisper-backend")
+                    .selected_text(if selected == "cuda" { "NVIDIA CUDA" } else { "CPU" })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut selected, "cpu".into(), "CPU");
+                        ui.selectable_value(&mut selected, "cuda".into(), "NVIDIA CUDA");
+                    });
+            });
         });
         self.draft.data["stt"]["whisper_backend"] = selected.clone().into();
 
         let cpu_installed = LocalWhisper::is_installed(Backend::Cpu).unwrap_or(false);
         let cuda_installed = LocalWhisper::is_installed(Backend::Cuda).unwrap_or(false);
         let model_installed = LocalWhisper::is_model_installed().unwrap_or(false);
-        let busy = self.running || self.whisper_install_rx.is_some();
 
         ui.horizontal(|ui| {
             ui.label(if cpu_installed { "CPU: установлен" } else { "CPU: не установлен" });
