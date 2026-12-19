@@ -1,7 +1,6 @@
 //! Local Kokoro and Piper speech synthesis with per-voice installers.
 use super::install::{InstallProgress, report_progress};
 use anyhow::{Context, Result, bail, ensure};
-use kokoro_en::KokoroTts;
 use parking_lot::Mutex;
 use reqwest::Client;
 use serde_json::{Value, json};
@@ -14,21 +13,20 @@ use std::{
     sync::{Arc, OnceLock, Weak, mpsc::Sender},
     time::Duration,
 };
-use tokio::sync::Mutex as AsyncMutex;
 
 const KOKORO_MODEL_URL: &str =
-    "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx";
+    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.int8.onnx";
 const KOKORO_MODEL_SHA256: &str =
     "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478";
-const KOKORO_MODEL_FILE: &str = "model_quantized.onnx";
-const KOKORO_MODEL_MAX: usize = 120 * 1024 * 1024;
+const KOKORO_MODEL_FILE: &str = "kokoro-v1.0.int8.onnx";
+const KOKORO_MODEL_MAX: usize = 130 * 1024 * 1024;
+const KOKORO_PACKAGE_VERSION: &str = "0.6.1";
 const KOKORO_VOICE_MAX: usize = 4 * 1024 * 1024;
 const PIPER_CATALOG_URL: &str =
     "https://huggingface.co/rhasspy/piper-voices/resolve/main/voices.json?download=true";
 const PIPER_PACKAGE_VERSION: &str = "1.9.2";
 
-static KOKORO_START: OnceLock<AsyncMutex<()>> = OnceLock::new();
-static KOKORO_SHARED: OnceLock<Mutex<Weak<KokoroTts>>> = OnceLock::new();
+static KOKORO_WORKERS: OnceLock<Mutex<HashMap<String, Weak<Mutex<KokoroWorker>>>>> = OnceLock::new();
 static PIPER_WORKERS: OnceLock<Mutex<HashMap<String, Weak<Mutex<PiperWorker>>>>> = OnceLock::new();
 
 #[derive(Clone, Debug)]
