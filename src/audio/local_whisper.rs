@@ -424,11 +424,18 @@ impl LocalWhisper {
             .build()
             .context("Не удалось создать HTTP-клиент Whisper")?;
 
+        let thread_count = std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(2)
+            .clamp(1, 8)
+            .to_string();
         let mut command = Command::new(&server_path);
         command
             .arg("-m")
             .arg(&model_path)
-            .args(["-t", "1", "-l", "auto", "--host", "127.0.0.1", "--port"])
+            .arg("-t")
+            .arg(thread_count)
+            .args(["-l", "auto", "--host", "127.0.0.1", "--port"])
             .arg(port.to_string());
         if backend == Backend::Cpu {
             command.arg("-ng");
