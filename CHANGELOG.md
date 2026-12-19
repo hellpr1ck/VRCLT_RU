@@ -11,7 +11,7 @@ as a Windows x64 executable and a ZIP, each with its SHA-256 checksum.
 
 - Show live download progress for Whisper, Kokoro, and Piper model installation. Non-download preparation steps now show an animated progress state rather than appearing idle.
 - Avoid starting the Argos/Python worker when a cloud translator is selected. If Argos is selected as the primary service it is started before listening; fallback starts it only if the fallback chain reaches Argos.
-- Keep audio capture from entering the translation queue until the selected speech recognizer and local voice engine are ready. This prevents the first phrase from being discarded while Whisper or a local TTS model is still loading.
+- Buffer the first speech frames separately while the selected recognizer and local voice engine are loading, then feed them into the translation queue after startup.
 - Replace RHVoice with local Kokoro and Piper speech synthesis. Install and remove one chosen voice at a time, filter voice lists by language, expose Piper speaker variants, and omit Russian TTS.
 - Keep Kokoro and Piper runtime files and selected models beside VRCLT.exe under `data/models/tts`. Piper runs as a separate local process and its GPL-3.0 license is included in the third-party notices.
 
