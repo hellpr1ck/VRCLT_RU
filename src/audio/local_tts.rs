@@ -469,7 +469,7 @@ impl KokoroWorker {
         runtime: PathBuf,
     ) -> Result<Self> {
         const SCRIPT: &str = include_str!("kokoro_worker.py");
-        let (program, prefix) = find_python_launcher()?;
+        let (program, prefix) = find_python_launcher(10)?;
         let mut command = Command::new(program);
         command.args(prefix)
             .args(["-u", "-c", SCRIPT])
@@ -564,7 +564,7 @@ struct PiperWorker {
 impl PiperWorker {
     fn start(model: PathBuf, config: PathBuf, runtime: PathBuf) -> Result<Self> {
         const SCRIPT: &str = include_str!("piper_worker.py");
-        let (program, prefix) = find_python_launcher()?;
+        let (program, prefix) = find_python_launcher(9)?;
         let mut command = Command::new(program);
         command.args(prefix)
             .args(["-u", "-c", SCRIPT])
@@ -684,6 +684,7 @@ fn ensure_kokoro_runtime(root: &Path, progress: Option<&Sender<InstallProgress>>
         &runtime,
         "kokoro_onnx",
         &format!("kokoro-onnx=={KOKORO_PACKAGE_VERSION}"),
+        10,
         progress,
         "Установка движка Kokoro",
     )
@@ -699,6 +700,7 @@ fn ensure_piper_runtime(root: &Path, progress: Option<&Sender<InstallProgress>>)
         &runtime,
         "piper_tts",
         &format!("piper-tts=={PIPER_PACKAGE_VERSION}"),
+        9,
         progress,
         "Установка движка Piper",
     )
@@ -709,6 +711,7 @@ fn install_python_package(
     runtime: &Path,
     package_dir: &str,
     package_spec: &str,
+    minimum_python_minor: u32,
     progress: Option<&Sender<InstallProgress>>,
     progress_stage: &str,
 ) -> Result<()> {
@@ -720,7 +723,7 @@ fn install_python_package(
     fs::create_dir_all(&stage)?;
     report_progress(progress, progress_stage, 0, None);
 
-    let (program, prefix) = find_python_launcher()?;
+    let (program, prefix) = find_python_launcher(minimum_python_minor)?;
     let mut command = Command::new(program);
     command.args(prefix)
         .args([
@@ -871,27 +874,40 @@ fn valid_voice_id(value: &str) -> bool {
         && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-fn find_python_launcher() -> Result<(String, Vec<String>)> {
+fn find_python_launcher(minimum_python_minor: u32) -> Result<(String, Vec<String>)> {
     let mut candidates = Vec::<(String, Vec<String>)>::new();
-    for minor in (10..=13).rev() {
+    for minor in (minimum_python_minor..=13).rev() {
         candidates.push(("py.exe".into(), vec![format!("-3.{minor}")]));
         candidates.push(("py".into(), vec![format!("-3.{minor}")]));
     }
     candidates.push(("python.exe".into(), Vec::new()));
     candidates.push(("python".into(), Vec::new()));
 
-    const CHECK: &str = "import sys, pip; raise SystemExit(0 if (3, 10) <= sys.version_info[:2] < (3, 14) else 1)";
+    let check = format!(
+        "import sys, pip; raise SystemExit(0 if (3, {minimum_python_minor}) <= sys.version_info[:2] < (3, 14) else 1)"
+    );
     for (program, prefix) in candidates {
         let mut command = Command::new(&program);
-        command.args(&prefix).args(["-c", CHECK])
+        command.args(&prefix).args(["-c", &check])
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         hide_console(&mut command);
-        if command.status().is_ok_and(|status| status.success()) {
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(_) => continue,
+        };
+        if let Err(error) = crate::platform::assign_child_process(child.id()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error).context("Не удалось зарегистрировать проверку Python для завершения");
+        }
+        if child.wait().is_ok_and(|status| status.success()) {
             return Ok((program, prefix));
         }
     }
-    bail!("Python 3.10–3.13 с pip не найден. Установи одну из этих версий и повтори установку голоса.")
+    bail!(
+        "Python 3.{minimum_python_minor}–3.13 с pip не найден. Установи подходящую версию Python и повтори установку голоса."
+    )
 }
 
 fn hide_console(command: &mut Command) {
