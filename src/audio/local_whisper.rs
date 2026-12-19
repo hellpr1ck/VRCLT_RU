@@ -179,7 +179,11 @@ impl LocalWhisper {
             {
                 bail!("whisper-server завершился при запуске (код: {status})");
             }
-            if let Ok(response) = client.get(format!("{base_url}/health")).send().await
+            if let Ok(Ok(response)) = tokio::time::timeout(
+                Duration::from_secs(2),
+                client.get(format!("{base_url}/health")).send(),
+            )
+            .await
                 && response.status().is_success()
             {
                 ready = true;
