@@ -139,7 +139,7 @@ mod tests {
         cleanup_download_temps(temp.path()).unwrap();
 
         assert!(!partial.exists());
-        assert_eq!(fs::read(keep).unwrap(), b"valid cache");
+        assert_eq!(fs::read(keep).unwrap().as_slice(), b"valid cache");
     }
 
     #[test]
