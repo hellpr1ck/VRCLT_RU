@@ -182,7 +182,6 @@ impl LocalWhisper {
         let form = multipart::Form::new()
             .part("file", file)
             .text("language", "auto")
-            .text("detect_language", "true")
             .text("response_format", "verbose_json")
             .text("no_timestamps", "true");
 
