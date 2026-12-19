@@ -968,7 +968,12 @@ impl Studio {
             } else {
                 lang.t("CPU · не установлен", "CPU · not installed", "", "")
             });
-            if ui.add_enabled(!busy, Button::new(lang.t("Установить CPU", "Install CPU", "", ""))).clicked() {
+            let cpu_action = if cpu_installed {
+                lang.t("Удалить CPU", "Remove CPU", "", "")
+            } else {
+                lang.t("Установить CPU", "Install CPU", "", "")
+            };
+            if ui.add_enabled(!busy, Button::new(cpu_action)).clicked() {
                 if cpu_installed {
                     match LocalWhisper::uninstall_backend(Backend::Cpu) {
                         Ok(()) => self.install_status = lang.t("Компонент CPU удалён.", "CPU component removed.", "", "").into(),
@@ -976,12 +981,6 @@ impl Studio {
                     }
                 } else {
                     self.begin_whisper_install(Backend::Cpu);
-                }
-            }
-            if ui.add_enabled(!busy, Button::new(lang.t("Удалить CPU", "Remove CPU", "", ""))).clicked() && cpu_installed {
-                match LocalWhisper::uninstall_backend(Backend::Cpu) {
-                    Ok(()) => self.install_status = lang.t("Компонент CPU удалён.", "CPU component removed.", "", "").into(),
-                    Err(error) => self.install_status = format!("{}: {error:#}", lang.t("Ошибка", "Error", "", "")),
                 }
             }
         });
@@ -1290,7 +1289,7 @@ impl Studio {
             return;
         }
 
-        let mut languages = self.piper_catalog.iter()
+        let languages = self.piper_catalog.iter()
             .map(|voice| (voice.language_code.clone(), voice.language_label(lang)))
             .collect::<std::collections::BTreeMap<_, _>>();
         let mut language = self.draft.s("/tts/piper_language").to_owned();
@@ -1541,12 +1540,12 @@ impl Studio {
                 ComboBox::from_id_salt("tts-provider")
                     .selected_text(match tts.as_str() {
                         "voicekit" => lang.t("Voice Kit · облако", "Voice Kit · cloud", "", ""),
-                        "kokoro" => "Kokoro · local",
-                        _ => "Piper · local",
+                        "kokoro" => lang.t("Kokoro · локально", "Kokoro · local", "", ""),
+                        _ => lang.t("Piper · локально", "Piper · local", "", ""),
                     })
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut tts, "piper".into(), "Piper · local");
-                        ui.selectable_value(&mut tts, "kokoro".into(), "Kokoro · local");
+                        ui.selectable_value(&mut tts, "piper".into(), lang.t("Piper · локально", "Piper · local", "", ""));
+                        ui.selectable_value(&mut tts, "kokoro".into(), lang.t("Kokoro · локально", "Kokoro · local", "", ""));
                         ui.selectable_value(&mut tts, "voicekit".into(), lang.t("Voice Kit · облако", "Voice Kit · cloud", "", ""));
                     });
             });
