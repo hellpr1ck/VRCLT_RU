@@ -95,11 +95,11 @@ impl Menu {
             Command::Target(inbound, code) => {
                 if crate::provider::supports_target(view.cfg.engine(inbound), &code) {
                     self.press(Command::Open(Screen::Live), view, dashboard);
-                    return Some(if inbound {
-                        Action::SubtitleLanguage(code)
+                    return if inbound {
+                        None
                     } else {
-                        Action::Language(code)
-                    });
+                        Some(Action::Language(code))
+                    };
                 }
             }
             Command::Edit(panel) => {
