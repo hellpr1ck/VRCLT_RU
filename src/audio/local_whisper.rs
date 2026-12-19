@@ -55,6 +55,7 @@ pub struct LocalWhisper {
     client: Client,
     base_url: String,
     inference_lock: AsyncMutex<()>,
+    backend: Backend,
 }
 
 #[derive(Clone, Debug)]
@@ -593,31 +594,39 @@ fn normalize_language(language: &str) -> String {
     }
 }
 
-async fn download_verified(
+async fn download_verified_to_temp(
     url: &str,
     max_bytes: usize,
     expected_sha256: &str,
     label: &str,
-) -> Result<Vec<u8>> {
+    directory: &Path,
+) -> Result<tempfile::NamedTempFile> {
     let client = Client::builder()
         .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(300))
+        .timeout(Duration::from_secs(900))
         .build()?;
-    let response = client.get(url).send().await?.error_for_status()?;
+    let mut response = client.get(url).send().await?.error_for_status()?;
     if let Some(size) = response.content_length() {
         ensure!(size <= max_bytes as u64, "{label}: файл превышает допустимый размер");
     }
-    let bytes = response.bytes().await?;
-    ensure!(
-        !bytes.is_empty() && bytes.len() <= max_bytes,
-        "{label}: файл пуст или превышает допустимый размер"
-    );
-    let actual = format!("{:x}", Sha256::digest(&bytes));
+
+    let mut stage = tempfile::NamedTempFile::new_in(directory)?;
+    let mut hasher = Sha256::new();
+    let mut total = 0usize;
+    while let Some(chunk) = response.chunk().await? {
+        total = total.saturating_add(chunk.len());
+        ensure!(total <= max_bytes, "{label}: файл превышает допустимый размер");
+        hasher.update(&chunk);
+        stage.write_all(&chunk)?;
+    }
+    ensure!(total > 0, "{label}: файл пуст");
+    stage.as_file().sync_all()?;
+    let actual = format!("{:x}", hasher.finalize());
     ensure!(
         actual.eq_ignore_ascii_case(expected_sha256),
         "{label}: контрольная сумма SHA-256 не совпадает"
     );
-    Ok(bytes.to_vec())
+    Ok(stage)
 }
 
 fn data_root() -> Result<PathBuf> {
@@ -636,7 +645,7 @@ fn legacy_data_root() -> Result<PathBuf> {
 }
 
 fn migrate_legacy_install(source: &Path, target: &Path) -> Result<()> {
-    if !source.is_dir() || target.join("runtime.complete").is_file() {
+    if !source.is_dir() {
         return Ok(());
     }
     let source_runtime = source.join("runtime");
@@ -649,34 +658,94 @@ fn migrate_legacy_install(source: &Path, target: &Path) -> Result<()> {
     }
 
     fs::create_dir_all(target)?;
-    copy_directory(&source_runtime, &target.join("runtime"))?;
-    fs::copy(source.join("runtime.complete"), target.join("runtime.complete"))?;
-    fs::copy(&source_model, target.join(MODEL_NAME))?;
+    let target_runtime = target.join("runtime-cpu");
+    if !target.join("runtime-cpu.complete").is_file() {
+        if target_runtime.exists() {
+            fs::remove_dir_all(&target_runtime)?;
+        }
+        copy_directory(&source_runtime, &target_runtime)?;
+        ensure!(
+            find_file(&target_runtime, "whisper-server.exe")?.is_some(),
+            "Старая CPU-сборка Whisper не прошла проверку"
+        );
+        fs::write(target.join("runtime-cpu.complete"), b"ready")?;
+    }
 
-    let migrated_model = target.join(MODEL_NAME);
-    let digest = file_sha256(&migrated_model)?;
+    let target_model = target.join(MODEL_NAME);
+    if !target_model.is_file() {
+        fs::copy(&source_model, &target_model)?;
+    }
+    let digest = file_sha256(&target_model)?;
     if !digest.eq_ignore_ascii_case(MODEL_SHA256) {
         bail!("Старая модель Whisper повреждена; исходная копия оставлена без изменений");
     }
     fs::write(target.join("model.complete"), b"ready")?;
-    fs::remove_dir_all(source).context("Модель перенесена, но старый каталог Whisper удалить не удалось")?;
+    fs::remove_dir_all(source)
+        .context("Whisper перенесён, но старый каталог в AppData удалить не удалось")?;
     Ok(())
 }
 
-fn copy_directory(source: &Path, target: &Path) -> Result<()> {
-    fs::create_dir_all(target)?;
-    for item in fs::read_dir(source)? {
-        let item = item?;
-        let from = item.path();
-        let to = target.join(item.file_name());
-        let kind = item.file_type()?;
-        if kind.is_dir() {
-            copy_directory(&from, &to)?;
-        } else if kind.is_file() {
-            fs::copy(from, to)?;
-        }
+fn cuda_device_info() -> Result<String> {
+    let mut candidates = Vec::new();
+    if let Some(windows) = std::env::var_os("WINDIR") {
+        candidates.push(PathBuf::from(windows).join("System32").join("nvidia-smi.exe"));
     }
-    Ok(())
+    if let Some(program_files) = std::env::var_os("ProgramFiles") {
+        candidates.push(
+            PathBuf::from(program_files)
+                .join("NVIDIA Corporation")
+                .join("NVSMI")
+                .join("nvidia-smi.exe"),
+        );
+    }
+    candidates.push(PathBuf::from("nvidia-smi.exe"));
+
+    let mut last_error = String::new();
+    for candidate in candidates {
+        let mut command = Command::new(&candidate);
+        command.args(["--query-gpu=name,driver_version", "--format=csv,noheader"]);
+        hide_console(&mut command);
+        let mut child = match command.stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                last_error = error.to_string();
+                continue;
+            }
+        };
+        if let Err(error) = crate::platform::assign_child_process(child.id()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error).context("Не удалось зарегистрировать NVIDIA-SMI для завершения");
+        }
+        let output = child.wait_with_output()?;
+        if !output.status.success() {
+            last_error = format!("nvidia-smi завершился с кодом {}", output.status);
+            continue;
+        }
+        let line = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("")
+            .to_owned();
+        if line.is_empty() {
+            last_error = "NVIDIA GPU не обнаружена".into();
+            continue;
+        }
+        let Some((name, driver)) = line.rsplit_once(',') else {
+            last_error = "Не удалось прочитать версию драйвера NVIDIA".into();
+            continue;
+        };
+        let mut version = driver.trim().split('.');
+        let major = version.next().and_then(|part| part.parse::<u32>().ok()).unwrap_or(0);
+        let minor = version.next().and_then(|part| part.parse::<u32>().ok()).unwrap_or(0);
+        ensure!(
+            major > 551 || major == 551 && minor >= 61,
+            "Для Whisper CUDA 12.4 нужен драйвер NVIDIA 551.61 или новее. Сейчас установлен {driver}."
+        );
+        return Ok(name.trim().to_owned());
+    }
+    bail!("Не удалось обнаружить NVIDIA GPU через nvidia-smi: {last_error}")
 }
 
 fn file_sha256(path: &Path) -> Result<String> {
@@ -693,9 +762,10 @@ fn file_sha256(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-fn extract_zip(bytes: &[u8], destination: &Path, max_unpacked: u64) -> Result<()> {
+fn extract_zip_file(archive_path: &Path, destination: &Path, max_unpacked: u64) -> Result<()> {
     fs::create_dir_all(destination)?;
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+    let archive_file = fs::File::open(archive_path)?;
+    let mut archive = zip::ZipArchive::new(archive_file)?;
     let mut remaining = max_unpacked;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
