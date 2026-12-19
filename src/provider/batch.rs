@@ -21,6 +21,7 @@ const LIBRETRANSLATE: &str = "https://translate.lotigara.ru/translate";
 const SAMPLE_RATE: u32 = 16_000;
 const OUTPUT_RATE: u32 = 24_000;
 const MAX_UTTERANCE_SECONDS: usize = 20;
+const MIN_UTTERANCE_BYTES: usize = SAMPLE_RATE as usize * 2 * 180 / 1000;
 const END_SILENCE: Duration = Duration::from_millis(550);
 static ARGOS_WORKER: OnceLock<Mutex<Weak<Mutex<ArgosWorker>>>> = OnceLock::new();
 type ArgosSession = Arc<Mutex<Option<Arc<Mutex<ArgosWorker>>>>>;
@@ -405,7 +406,7 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
         }
 
         let silence_elapsed = last_audio.elapsed();
-        let has_enough_audio = utterance.len() >= SAMPLE_RATE as usize * 2 / 4;
+        let has_enough_audio = utterance.len() >= MIN_UTTERANCE_BYTES;
         let silence_done = silence_elapsed >= END_SILENCE;
         let hard_limit = utterance.len()
             >= SAMPLE_RATE as usize * 2 * MAX_UTTERANCE_SECONDS;
@@ -429,7 +430,7 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 
-    if utterance.len() >= SAMPLE_RATE as usize * 2 / 4 {
+    if utterance.len() >= MIN_UTTERANCE_BYTES {
         let _ = tx.try_send(utterance);
     }
     drop(tx);
