@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 runtime = Path(os.environ.get("PYTHONPATH", ""))
+_DLL_DIRECTORY_HANDLES = []
 for candidate in (
     runtime,
     runtime / "onnxruntime" / "capi",
@@ -11,7 +12,7 @@ for candidate in (
     runtime / "espeakng_loader",
 ):
     if candidate.is_dir() and hasattr(os, "add_dll_directory"):
-        os.add_dll_directory(str(candidate))
+        _DLL_DIRECTORY_HANDLES.append(os.add_dll_directory(str(candidate)))
 
 import numpy as np
 
