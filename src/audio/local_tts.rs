@@ -543,7 +543,7 @@ impl KokoroWorker {
         self.output.read_exact(&mut pcm)?;
         let mut terminator = [0u8; 1];
         self.output.read_exact(&mut terminator)?;
-        ensure!(terminator[0] == b"\\n", "Нарушена граница ответа Kokoro");
+        ensure!(terminator[0] == b'\n', "Нарушена граница ответа Kokoro");
         Ok(pcm)
     }
 }
