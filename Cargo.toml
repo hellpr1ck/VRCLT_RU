@@ -11,7 +11,6 @@ deep-filter-rt = "0.2.0"
 earshot = "1.2.2"
 eframe = { version = "0.31.1", default-features = false, features = ["default_fonts", "glow"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
-libloading = "0.8.9"
 ndarray = "0.17"
 openvr_sys = "2.1.4"
 parking_lot = "0.12"
