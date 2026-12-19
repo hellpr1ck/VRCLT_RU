@@ -1,13 +1,87 @@
 use eframe::egui::{Context, Id, Pos2, Rect, pos2, vec2};
-use std::{collections::HashSet, iter, mem, ptr};
+use std::{
+    collections::HashSet,
+    iter, mem, ptr,
+    sync::OnceLock,
+};
 use windows_sys::Win32::{
     Foundation::*,
-    System::{Diagnostics::ToolHelp::*, Threading::CreateMutexW},
+    System::{
+        Diagnostics::ToolHelp::*,
+        JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, TerminateJobObject,
+        },
+        Threading::{CreateMutexW, OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE},
+    },
     UI::WindowsAndMessaging::*,
 };
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(iter::once(0)).collect()
+}
+
+static CHILD_PROCESS_JOB: OnceLock<isize> = OnceLock::new();
+
+/// Create a Windows Job Object to own every external helper process.
+/// Explicitly assigned helpers (and any descendants they create) are terminated
+/// together when VRCLT exits.
+pub fn init_child_process_job() -> std::io::Result<()> {
+    unsafe {
+        let job = CreateJobObjectW(ptr::null(), ptr::null());
+        if job.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = mem::zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &limits as *const _ as *const _,
+            mem::size_of_val(&limits) as u32,
+        ) == 0
+        {
+            let error = std::io::Error::last_os_error();
+            CloseHandle(job);
+            return Err(error);
+        }
+
+        if CHILD_PROCESS_JOB.set(job as isize).is_err() {
+            CloseHandle(job);
+        }
+    }
+    Ok(())
+}
+
+/// Assign a newly spawned helper to VRCLT's private Job Object.
+pub fn assign_child_process(pid: u32) -> std::io::Result<()> {
+    let Some(job) = CHILD_PROCESS_JOB.get() else {
+        return Ok(());
+    };
+    unsafe {
+        let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+        if process.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let assigned = AssignProcessToJobObject(*job as HANDLE, process);
+        let error = (assigned == 0).then(std::io::Error::last_os_error);
+        CloseHandle(process);
+        if let Some(error) = error {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// Stop all helper processes now, before Tokio shuts down its blocking workers.
+pub fn terminate_child_processes() {
+    if let Some(job) = CHILD_PROCESS_JOB.get() {
+        unsafe {
+            TerminateJobObject(*job as HANDLE, 1);
+        }
+    }
 }
 fn console_window_id() -> Id {
     Id::new("native_console_hwnd")

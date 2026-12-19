@@ -149,6 +149,9 @@ impl Config {
         if !["voicekit", "whisper"].contains(&cfg.s("/stt/provider")) {
             cfg.data["stt"]["provider"] = "voicekit".into();
         }
+        if !["cpu", "cuda"].contains(&cfg.s("/stt/whisper_backend")) {
+            cfg.data["stt"]["whisper_backend"] = "cpu".into();
+        }
         // Both Voice Kit and Whisper detect the source language automatically.
         cfg.data["outbound"]["source_language"] = "auto".into();
         cfg.data["inbound"]["target_language"] = "ru".into();
@@ -178,7 +181,7 @@ impl Config {
         if let Some(root) = cfg.data.as_object_mut() {
             root.remove("gigachat");
         }
-        cfg.data["config_version"] = 10.into();
+        cfg.data["config_version"] = 11.into();
         if let Some(lines) = cfg.data["outbound"]["glossary"].as_array() {
             let terms = lines
                 .iter()
@@ -328,7 +331,7 @@ mod tests {
         cfg.save(&path).unwrap();
         let saved = Config::load(&path).unwrap();
         assert_eq!(saved.data["future"]["values"][1], 2);
-        assert_eq!(saved.data["config_version"].as_u64(), Some(10));
+        assert_eq!(saved.data["config_version"].as_u64(), Some(11));
     }
 
     #[test]
@@ -345,7 +348,7 @@ mod tests {
         assert_eq!(cfg.s("/translation/provider"), "google");
         assert!(cfg.data.get("gigachat").is_none());
         assert!(cfg.key("gigachat").is_empty());
-        assert_eq!(cfg.data["config_version"].as_u64(), Some(10));
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(11));
     }
 
     #[test]
@@ -361,7 +364,7 @@ mod tests {
 
             let cfg = Config::load(&path).unwrap();
             assert_eq!(cfg.s("/translation/provider"), "google");
-            assert_eq!(cfg.data["config_version"].as_u64(), Some(10));
+            assert_eq!(cfg.data["config_version"].as_u64(), Some(11));
         }
     }
 
@@ -394,7 +397,7 @@ mod tests {
         assert_eq!(cfg.s("/stt/provider"), "whisper");
         assert_eq!(cfg.s("/outbound/source_language"), "auto");
         assert_eq!(cfg.s("/inbound/source_language"), "auto");
-        assert_eq!(cfg.data["config_version"].as_u64(), Some(10));
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(11));
     }
 
     #[test]
@@ -411,7 +414,7 @@ mod tests {
         assert_eq!(cfg.s("/stt/provider"), "whisper");
         assert_eq!(cfg.s("/outbound/source_language"), "auto");
         assert_eq!(cfg.s("/inbound/source_language"), "auto");
-        assert_eq!(cfg.data["config_version"].as_u64(), Some(10));
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(11));
     }
 
     #[test]

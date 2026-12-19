@@ -31,6 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("vrclt [run] [--app vrchat|discord|custom]");
         return Ok(());
     }
+    platform::init_child_process_job()?;
     let profile = args
         .windows(2)
         .find(|w| w[0] == "--app")
