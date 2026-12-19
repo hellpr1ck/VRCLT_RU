@@ -1481,7 +1481,6 @@ impl Studio {
             ));
             let mut stt = self.draft.s("/stt/provider").to_owned();
             ui.horizontal(|ui| {
-                
                 ComboBox::from_id_salt("stt-provider")
                     .selected_text(if stt == "whisper" {
                         lang.t("Whisper · локально", "Whisper · local", "", "")
@@ -1528,7 +1527,6 @@ impl Studio {
             ));
             let mut translator = self.draft.s("/translation/provider").to_owned();
             ui.horizontal(|ui| {
-                
                 ComboBox::from_id_salt("translation-provider")
                     .selected_text(match translator.as_str() {
                         "google" => "Google Translate",
@@ -1583,7 +1581,6 @@ impl Studio {
             let previous_tts = self.draft.s("/tts/provider").to_owned();
             let mut tts = previous_tts.clone();
             ui.horizontal(|ui| {
-                
                 ComboBox::from_id_salt("tts-provider")
                     .selected_text(match tts.as_str() {
                         "voicekit" => lang.t("Voice Kit · облако", "Voice Kit · cloud", "", ""),
