@@ -107,7 +107,7 @@ impl Config {
             if !["voicekit", "vosk", "whisper"].contains(&cfg.s("/stt/provider")) {
                 cfg.data["stt"]["provider"] = "voicekit".into();
             }
-            cfg.data["tts"]["provider"] = "rhvoice".into();
+            cfg.data["tts"]["provider"] = "piper".into();
             if cfg.s("/ui/lang") != "en" {
                 cfg.data["ui"]["lang"] = "ru".into();
             }
@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(cfg.s("/translation/provider"), "google");
         assert!(cfg.data.get("gigachat").is_none());
         assert!(cfg.key("gigachat").is_empty());
-        assert_eq!(cfg.data["config_version"].as_u64(), Some(11));
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(12));
     }
 
     #[test]
@@ -390,7 +390,24 @@ mod tests {
         cfg.data["tts"]["provider"] = "rhvoice".into();
         assert_eq!(cfg.s("/stt/provider"), "whisper");
         assert_eq!(cfg.s("/translation/provider"), "argos");
-        assert_eq!(cfg.s("/tts/provider"), "rhvoice");
+        assert_eq!(cfg.s("/tts/provider"), "piper");
+    }
+
+    #[test]
+    fn migrates_rhvoice_to_piper_without_changing_cloud_tts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.yml");
+        fs::write(
+            &path,
+            "config_version: 11\\ntts:\\n  provider: rhvoice\\n",
+        )
+        .unwrap();
+
+        let cfg = Config::load(&path).unwrap();
+        assert_eq!(cfg.s("/tts/provider"), "piper");
+        assert_eq!(cfg.s("/tts/piper_language"), "en_US");
+        assert_eq!(cfg.s("/tts/piper_voice"), "en_US-lessac-medium");
+        assert_eq!(cfg.data["config_version"].as_u64(), Some(12));
     }
 
     #[test]
