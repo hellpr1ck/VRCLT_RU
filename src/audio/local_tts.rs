@@ -104,10 +104,13 @@ pub fn kokoro_voice_installed(voice: &str) -> bool {
     let Ok(root) = tts_root() else { return false };
     let voice_path = root.join("kokoro").join(format!("{voice}.bin"));
     let model_path = root.join("kokoro").join(KOKORO_MODEL_FILE);
+    let runtime = root.join("kokoro").join("runtime");
     voice_path.is_file()
         && fs::metadata(&voice_path).map(|m| m.len() == 522_240).unwrap_or(false)
         && model_path.is_file()
         && fs::metadata(model_path).map(|m| m.len() == KOKORO_MODEL_SIZE).unwrap_or(false)
+        && runtime.join("kokoro_onnx").is_dir()
+        && runtime.join("onnxruntime").is_dir()
 }
 
 pub async fn install_kokoro_voice(
@@ -160,12 +163,33 @@ pub async fn install_kokoro_voice(
             &format!("Загрузка голоса Kokoro: {}", info.voice_name),
         ).await?;
     }
+    report_progress(progress.as_ref(), "Проверка голоса Kokoro", 0, None);
+    let voice_id = info.id.to_owned();
+    let language = kokoro_onnx_language(info.language_code)?;
+    let model = model_path.clone();
+    let voice = voice_path.clone();
+    let runtime = root.join("runtime");
+    let worker = tokio::time::timeout(
+        Duration::from_secs(120),
+        tokio::task::spawn_blocking(move || {
+            KokoroWorker::start(voice_id, language, model, voice, runtime)
+        }),
+    )
+    .await
+    .context("Проверка голоса Kokoro превысила 2 минуты")???;
+    drop(worker);
     report_progress(progress.as_ref(), "Голос Kokoro установлен", 1, Some(1));
     Ok(())
 }
 
 pub fn remove_kokoro_voice(voice: &str) -> Result<()> {
     ensure!(KOKORO_VOICES.iter().any(|item| item.id == voice), "Неизвестный голос Kokoro");
+    ensure!(
+        !KOKORO_WORKERS.get().is_some_and(|cache| {
+            cache.lock().get(voice).and_then(Weak::upgrade).is_some()
+        }),
+        "Останови перевод перед удалением активного голоса Kokoro"
+    );
     let path = tts_root()?.join("kokoro").join(format!("{voice}.bin"));
     if path.exists() {
         fs::remove_file(&path).context("Не удалось удалить голос Kokoro")?;
@@ -178,6 +202,12 @@ pub fn remove_kokoro_voice(voice: &str) -> Result<()> {
 }
 
 pub fn uninstall_kokoro() -> Result<()> {
+    ensure!(
+        !KOKORO_WORKERS.get().is_some_and(|cache| {
+            cache.lock().values().any(|worker| worker.upgrade().is_some())
+        }),
+        "Останови перевод перед удалением Kokoro"
+    );
     let path = tts_root()?.join("kokoro");
     if path.exists() {
         fs::remove_dir_all(path).context("Не удалось удалить файлы Kokoro")?;
@@ -289,10 +319,12 @@ pub fn piper_voice_installed(voice: &PiperVoiceInfo) -> bool {
     let Ok(root) = piper_voice_root() else { return false };
     let model = root.join(format!("{}.onnx", voice.id));
     let config = root.join(format!("{}.onnx.json", voice.id));
+    let runtime = tts_root().map(|root| root.join("piper").join("runtime")).ok();
     model.is_file()
         && config.is_file()
         && fs::metadata(&model).map(|m| m.len() == voice.model_size).unwrap_or(false)
         && fs::metadata(&config).map(|m| m.len() == voice.config_size).unwrap_or(false)
+        && runtime.is_some_and(|path| path.join("piper_tts").is_dir() && path.join("onnxruntime").is_dir())
 }
 
 pub fn piper_voice_installed_id(voice_id: &str) -> bool {
@@ -302,10 +334,12 @@ pub fn piper_voice_installed_id(voice_id: &str) -> bool {
     let Ok(root) = piper_voice_root() else { return false };
     let model = root.join(format!("{voice_id}.onnx"));
     let config = root.join(format!("{voice_id}.onnx.json"));
+    let runtime = tts_root().map(|root| root.join("piper").join("runtime")).ok();
     model.is_file()
         && config.is_file()
         && fs::metadata(model).map(|m| m.len() > 1024).unwrap_or(false)
         && fs::metadata(config).map(|m| m.len() > 0).unwrap_or(false)
+        && runtime.is_some_and(|path| path.join("piper_tts").is_dir() && path.join("onnxruntime").is_dir())
 }
 
 pub async fn install_piper_voice(
@@ -359,12 +393,29 @@ pub async fn install_piper_voice(
             &format!("Загрузка Piper: {} (настройки)", voice.id),
         ).await?;
     }
+    report_progress(progress.as_ref(), "Проверка голоса Piper", 0, None);
+    let model = model_path.clone();
+    let config = config_path.clone();
+    let runtime = base.join("piper").join("runtime");
+    let worker = tokio::time::timeout(
+        Duration::from_secs(120),
+        tokio::task::spawn_blocking(move || PiperWorker::start(model, config, runtime)),
+    )
+    .await
+    .context("Проверка голоса Piper превысила 2 минуты")???;
+    drop(worker);
     report_progress(progress.as_ref(), "Голос Piper установлен", 1, Some(1));
     Ok(())
 }
 
 pub fn remove_piper_voice(voice_id: &str) -> Result<()> {
     ensure!(valid_voice_id(voice_id), "Некорректный идентификатор голоса Piper");
+    ensure!(
+        !PIPER_WORKERS.get().is_some_and(|cache| {
+            cache.lock().get(voice_id).and_then(Weak::upgrade).is_some()
+        }),
+        "Останови перевод перед удалением активного голоса Piper"
+    );
     let root = piper_voice_root()?;
     for path in [root.join(format!("{voice_id}.onnx")), root.join(format!("{voice_id}.onnx.json"))] {
         if path.exists() {
@@ -375,6 +426,12 @@ pub fn remove_piper_voice(voice_id: &str) -> Result<()> {
 }
 
 pub fn uninstall_piper() -> Result<()> {
+    ensure!(
+        !PIPER_WORKERS.get().is_some_and(|cache| {
+            cache.lock().values().any(|worker| worker.upgrade().is_some())
+        }),
+        "Останови перевод перед удалением Piper"
+    );
     let root = tts_root()?.join("piper");
     if root.exists() {
         fs::remove_dir_all(root).context("Не удалось удалить Piper и установленные голоса")?;
