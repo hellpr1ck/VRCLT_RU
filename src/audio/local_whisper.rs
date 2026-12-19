@@ -79,12 +79,24 @@ impl LocalWhisper {
             return Ok(server);
         }
 
+        ensure!(
+            Self::is_installed()?,
+            "Whisper не установлен. Открой раздел «Сервисы» и нажми «Установить Whisper»."
+        );
         let server = Arc::new(Self::start().await?);
         *cache.lock() = Arc::downgrade(&server);
         Ok(server)
     }
 
-    async fn start() -> Result<Self> {
+    /// Download and verify the Whisper runtime and model without starting recognition.
+    pub async fn install() -> Result<()> {
+        let _guard = START_LOCK.get_or_init(|| AsyncMutex::new(())).lock().await;
+        ensure!(
+            !SHARED_SERVER
+                .get()
+                .is_some_and(|cache| cache.lock().upgrade().is_some()),
+            "Останови перевод перед установкой или удалением Whisper"
+        );
         let root = data_root()?;
         fs::create_dir_all(&root).context("Не удалось создать каталог моделей Whisper")?;
 
@@ -138,6 +150,59 @@ impl LocalWhisper {
                 .await??;
         }
 
+        Ok(())
+    }
+
+    /// Check only installation markers and file sizes; this is cheap enough for the UI.
+    pub fn is_installed() -> Result<bool> {
+        let root = data_root()?;
+        if !root.join("runtime.complete").is_file() {
+            return Ok(false);
+        }
+        let runtime_dir = root.join("runtime");
+        if find_file(&runtime_dir, "whisper-server.exe")?.is_none() {
+            return Ok(false);
+        }
+        let model = root.join(MODEL_NAME);
+        Ok(fs::metadata(model)
+            .map(|metadata| metadata.len() >= 70 * 1024 * 1024)
+            .unwrap_or(false))
+    }
+
+    /// Remove only files owned by VRCLT's Whisper component.
+    pub fn uninstall() -> Result<()> {
+        ensure!(
+            !SHARED_SERVER
+                .get()
+                .is_some_and(|cache| cache.lock().upgrade().is_some()),
+            "Останови перевод перед удалением Whisper"
+        );
+        let root = data_root()?;
+        if root.exists() {
+            fs::remove_dir_all(&root).context("Не удалось удалить локальные файлы Whisper")?;
+        }
+        Ok(())
+    }
+
+    async fn start() -> Result<Self> {
+        let root = data_root()?;
+        let runtime_dir = root.join("runtime");
+        ensure!(
+            root.join("runtime.complete").is_file(),
+            "Whisper runtime не установлен. Открой раздел «Сервисы» и нажми «Установить Whisper»."
+        );
+        let server_path = find_file(&runtime_dir, "whisper-server.exe")?
+            .context("Не найден установленный whisper-server.exe")?;
+        let model_path = root.join(MODEL_NAME);
+        ensure!(model_path.is_file(), "Не найдена модель Whisper tiny");
+        let model_valid = tokio::task::spawn_blocking({
+            let path = model_path.clone();
+            move || file_sha256(&path)
+        })
+        .await??
+        .eq_ignore_ascii_case(MODEL_SHA256);
+        ensure!(model_valid, "Контрольная сумма установленной модели Whisper не совпадает");
+
         let port = {
             let listener = TcpListener::bind(("127.0.0.1", 0))
                 .context("Не удалось выбрать локальный порт Whisper")?;
@@ -154,7 +219,7 @@ impl LocalWhisper {
         command
             .arg("-m")
             .arg(&model_path)
-            .args(["-t", "2", "-l", "auto", "--host", "127.0.0.1", "--port"])
+             .args(["-t", "1", "-l", "auto", "--host", "127.0.0.1", "--port"])
             .arg(port.to_string())
             .arg("-ng")
             .stdin(Stdio::null())
@@ -450,7 +515,7 @@ fn find_file(root: &Path, name: &str) -> Result<Option<PathBuf>> {
 #[cfg(windows)]
 fn hide_console(command: &mut Command) {
     use std::os::windows::process::CommandExt;
-    command.creation_flags(0x0800_0000);
+    command.creation_flags(0x0800_0000 | 0x0000_4000);
 }
 
 #[cfg(not(windows))]
