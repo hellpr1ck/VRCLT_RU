@@ -342,9 +342,12 @@ impl Studio {
             } else {
                 !c.b("/outbound/text_only") && c.b("/outbound/voice_output")
             };
-            voicekit_required |= c.s("/stt/provider") != "vosk"
+            let stt = c.s("/stt/provider");
+            voicekit_required |= stt == "voicekit"
                 || (speaks && c.s("/tts/provider") == "voicekit");
-            if c.s("/stt/provider") == "vosk" || c.s("/translation/provider") == "argos" {
+            if stt == "vosk"
+                || (c.s("/translation/provider") == "argos" && stt != "whisper")
+            {
                 let source = c.s(Config::source_path(inbound));
                 if !matches!(source, "ru" | "en") {
                     return Err((1, "Для Vosk и Argos укажи исходный язык: русский или английский.".into()));
@@ -873,31 +876,40 @@ impl Studio {
         ui.horizontal(|ui| {
             ui.label("Распознавание");
             ComboBox::from_id_salt("stt-provider")
-                .selected_text(if stt == "vosk" { "Vosk — локально" } else { "Voice Kit — облако" })
+                .selected_text(match stt.as_str() {
+                    "vosk" => "Vosk — локально (старый)",
+                    "whisper" => "Whisper tiny — локально",
+                    _ => "Voice Kit — облако",
+                })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut stt, "voicekit".into(), "Voice Kit — облако");
-                    ui.selectable_value(&mut stt, "vosk".into(), "Vosk — локально");
+                    ui.selectable_value(&mut stt, "whisper".into(), "Whisper tiny — локально");
+                    ui.selectable_value(&mut stt, "vosk".into(), "Vosk — локально (старый)");
                 });
         });
         self.draft.data["stt"]["provider"] = stt.clone().into();
-        if stt == "voicekit" && self.draft.s("/translation/provider") != "argos" {
-            self.draft.data["outbound"]["source_language"] = "".into();
-            self.draft.data["inbound"]["source_language"] = "".into();
-            hint(ui, "Бесплатно: 150 минут распознавания в месяц. Язык определяется автоматически.");
-        }
-        let local_source_required =
-            stt == "vosk" || self.draft.s("/translation/provider") == "argos";
-        // Microphone source is invariant: Russian. Only incoming local ASR needs
-        // a selectable language (English is the default fallback).
-        self.draft.data["outbound"]["source_language"] = "ru".into();
-        if local_source_required {
+
+        // Whisper and Voice Kit both detect the source language automatically.
+        // Vosk remains available for users who prefer its older, fixed-language path.
+        self.draft.data["outbound"]["source_language"] = if stt == "vosk" {
+            "ru"
+        } else {
+            "auto"
+        }.into();
+
+        if stt == "voicekit" {
+            self.draft.data["inbound"]["source_language"] =
+                if self.draft.s("/translation/provider") == "argos" { "en" } else { "auto" }.into();
+            hint(ui, "Voice Kit — облако: язык определяется автоматически. Микрофон переводится только когда распознана русская речь.");
+        } else if stt == "whisper" {
+            self.draft.data["outbound"]["source_language"] = "auto".into();
+            self.draft.data["inbound"]["source_language"] = "auto".into();
+            hint(ui, "Whisper tiny — мультиязычная локальная модель с пунктуацией и автоопределением языка. Около 78 МБ модель, примерно 273 МБ ОЗУ, CPU (2 потока), без GPU. Скачивается один раз при первом запуске.");
+            hint(ui, "Микрофон переводится только при уверенном определении русского языка; английская и другая речь игнорируется.");
+        } else {
             self.draft.data["inbound"]["source_language"] = "en".into();
-            if stt == "vosk" {
-                hint(ui, "Локально. Модель RU/EN: 40–45 МБ на диске, около 300 МБ ОЗУ на язык.");
-            } else {
-                hint(ui, "Argos требует исходный язык. Для речи игроков исходный язык по умолчанию — английский.");
-            }
-            hint(ui, "Речь игроков: исходный язык для локального распознавания закреплён на английском.");
+            hint(ui, "Vosk — старая локальная модель RU/EN без пунктуации. Для микрофона Whisper tiny дополнительно проверяет язык и блокирует нерусскую речь.");
+            hint(ui, "Для перевода речи игроков Vosk использует английскую модель.");
         }
 
         ui.add_space(6.);
