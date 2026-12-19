@@ -162,7 +162,7 @@ argospm install translate-en_ru
 
 ## Где хранятся данные
 
-- Настройки и API-ключи: **%LOCALAPPDATA%\\vrclt\\config.yaml**.
+- Настройки и API-ключи: **%LOCALAPPDATA%\vrclt\config.yaml**.
 - Локальные модели и runtime: папка **data/models/** рядом с **vrclt.exe**.
 - Автообновление включено по умолчанию. Обновление загружается автоматически и устанавливается после выхода из VRCLT.
 
