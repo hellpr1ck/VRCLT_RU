@@ -2205,7 +2205,6 @@ impl Studio {
                     "正在连接设备",
                 ),
                 Phase::Connecting => l.t("엔진 연결 중", "Connecting", "接続中", "正在连接"),
-                Phase::Live => l.t("엔진 연결됨", "Connected", "接続済み", "已连接"),
                 Phase::Retry => l.t("재연결 중", "Reconnecting", "再接続中", "重新连接中"),
                 _ => l.t("음성 대기", "Listening", "音声待機中", "等待语音"),
             })
@@ -2505,9 +2504,6 @@ impl eframe::App for Studio {
                 Action::ToggleSubtitles => self.toggle_lane(1, ctx),
                 Action::Language(s) => {
                     self.change_lane(0, "/outbound/target_language", s.into(), ctx)
-                }
-                Action::SubtitleLanguage(_) => {
-                    // Incoming player speech is always translated to Russian.
                 }
             }
         }

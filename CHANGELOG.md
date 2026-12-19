@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.4] - 2026-12-19
+
+- Upgrade local Whisper from the tiny to the multilingual base model for better recognition of similar-sounding words. Use beam search and available CPU threads for decoding.
+- Keep speech fragments together slightly longer before submitting them to local or cloud recognition, and make the speech-enhancement gate less likely to discard quiet consonants.
+- Remove disconnected Soniox caption interfaces, the old WAV/Record voice-sample code and unused service helpers. Preserve the active microphone level meter. Encapsulate local TTS worker types and clear the compiler warnings reported by the previous release build.
+- Add Russian translations for the short Piper and Kokoro descriptions in the Services screen.
+
 All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and

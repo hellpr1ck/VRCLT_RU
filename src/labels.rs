@@ -33,7 +33,6 @@ impl Lang {
         }
     }
     pub fn speech_filter(self) -> &'static str { self.t("Подавлять фоновый шум", "Reduce background audio", "", "") }
-    pub fn original_audio(self) -> &'static str { self.t("Исходный звук", "Original audio (default)", "", "") }
     pub fn out(self) -> &'static str { self.t("Переводить мою речь", "Translate my voice", "", "") }
     pub fn incoming(self) -> &'static str { self.t("Субтитры собеседников", "Caption other speakers", "", "") }
     pub fn key_needed(self) -> &'static str { self.t("Введите ключ API.", "Enter an API key for the selected engine.", "", "") }
@@ -63,6 +62,8 @@ fn russian<'a>(en: &'a str) -> Option<&'a str> {
         "Translation" => "Перевод",
         "Voice mode is available." => "Голосовой режим доступен.",
         "Voice setup" => "Настройка голоса",
+        "Expressive, natural-sounding speech; higher resource use." => "Более естественная и выразительная речь, но выше нагрузка на ПК.",
+        "Fast and lightweight — a good fit for modest PCs." => "Быстрая и лёгкая озвучка — подходит для менее мощных ПК.",
         "Cancel" => "Отмена",
         "Caption language" => "Язык субтитров",
         "Caption other speakers" => "Субтитры собеседников",

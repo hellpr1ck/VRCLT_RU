@@ -242,11 +242,6 @@ impl AudioQueue {
     pub fn drain(&self) -> Vec<u8> {
         self.samples.lock().drain(..).collect()
     }
-    pub fn keep_latest(&self, bytes: usize) {
-        let mut samples = self.samples.lock();
-        let excess = samples.len().saturating_sub(bytes);
-        samples.drain(..excess);
-    }
     fn wait_for_audio(&self, lane: &Lane) {
         let mut queue = self.samples.lock();
         while queue.is_empty() && lane.alive() && self.is_open() {

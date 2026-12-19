@@ -22,7 +22,7 @@ const SAMPLE_RATE: u32 = 16_000;
 const OUTPUT_RATE: u32 = 24_000;
 const MAX_UTTERANCE_SECONDS: usize = 20;
 const MIN_UTTERANCE_BYTES: usize = SAMPLE_RATE as usize * 2 * 180 / 1000;
-const END_SILENCE: Duration = Duration::from_millis(550);
+const END_SILENCE: Duration = Duration::from_millis(700);
 static ARGOS_WORKER: OnceLock<Mutex<Weak<Mutex<ArgosWorker>>>> = OnceLock::new();
 type ArgosSession = Arc<Mutex<Option<Arc<Mutex<ArgosWorker>>>>>;
 

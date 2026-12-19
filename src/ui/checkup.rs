@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    audio::voice_sample::{Capture, CaptureMode},
+    audio::voice_sample::Capture,
     setup::{Plan, Undo, virtual_device},
 };
 
@@ -521,7 +521,7 @@ impl Studio {
                                 .map(|n| {
                                     (
                                         n.clone(),
-                                        Capture::start(n.clone(), CaptureMode::Meter, ctx.clone()),
+                                        Capture::start(n.clone(), ctx.clone()),
                                         false,
                                     )
                                 })

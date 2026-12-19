@@ -60,9 +60,8 @@ impl SpeechFilter {
             }
             samples = rest;
         }
-        // A speech detector can mistake pitched instruments for syllables. Require
-        // some estimated voice energy as well, while allowing speech below the backing track.
-        Ok(peak_snr >= -10.)
+        // Keep the music guard, but be less aggressive with quiet consonants and word onsets.
+        Ok(peak_snr >= -13.)
     }
 }
 

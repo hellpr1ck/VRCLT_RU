@@ -26,7 +26,6 @@ pub enum Phase {
     WaitingApp,
     Listening,
     Connecting,
-    Live,
     Retry,
     Stopped,
 }
@@ -58,20 +57,9 @@ pub struct FinalCaption {
 pub struct Transcript {
     pub pending: VecDeque<PendingCaption>,
     pub history: VecDeque<FinalCaption>,
-    pub overlay_draft: Option<VecDeque<PendingCaption>>,
     source_turn: Option<usize>,
     target_turn: Option<usize>,
     last_partial: Option<Instant>,
-}
-pub enum CaptionEvent<'a> {
-    Text {
-        source: bool,
-        expects_translation: bool,
-        text: &'a str,
-        speaker: String,
-        language: &'a str,
-    },
-    End,
 }
 pub(crate) struct ChatDisplay {
     tx: watch::Sender<(String, String)>,
@@ -79,23 +67,6 @@ pub(crate) struct ChatDisplay {
     show_source: bool,
 }
 impl Transcript {
-    fn append_event(&mut self, event: CaptionEvent<'_>) -> bool {
-        let CaptionEvent::Text {
-            source,
-            expects_translation,
-            text,
-            speaker,
-            language,
-        } = event
-        else {
-            return false;
-        };
-        let first = self.append(source, text, &speaker, language);
-        if source && let Some(i) = self.source_turn {
-            self.pending[i].expects_translation = expects_translation;
-        }
-        first
-    }
     fn close_pending(&mut self, chat: Option<&ChatDisplay>) {
         for p in &mut self.pending {
             p.closed = true;
@@ -103,38 +74,6 @@ impl Transcript {
         self.commit_ready(chat);
     }
 
-    fn update_overlay_draft(&mut self, fragments: Vec<CaptionEvent<'_>>) -> bool {
-        let previous = self.overlay_draft.take();
-        if fragments.is_empty() {
-            return previous.is_some();
-        }
-        // Speculate on a copy of this response's uncommitted turns. Soniox may
-        // revise the entire suffix on its next response, including the speaker.
-        let mut draft = Transcript {
-            pending: self.pending.clone(),
-            source_turn: self.source_turn,
-            target_turn: self.target_turn,
-            ..Default::default()
-        };
-        for event in fragments {
-            draft.append_event(event);
-        }
-        if let Some(old) = previous.as_ref() {
-            for (index, row) in draft.pending.iter_mut().enumerate() {
-                if let Some(prev) = old.get(index)
-                    && prev.caption.speaker == row.caption.speaker
-                    && prev.language == row.language
-                    && prev.caption.text == row.caption.text
-                    && (prev.caption.source == row.caption.source || !row.caption.text.is_empty())
-                    && (prev.started == row.started || index >= self.pending.len())
-                {
-                    row.body_changed = prev.body_changed;
-                }
-            }
-        }
-        self.overlay_draft = Some(draft.pending);
-        true
-    }
     // Return true for the first visible text of a row or its first translation.
     fn append(&mut self, source: bool, text: &str, speaker: &str, language: &str) -> bool {
         let now = Instant::now();
@@ -430,12 +369,6 @@ impl Lane {
             }
         }
     }
-    pub fn interrupt(&self) {
-        self.tts.clear();
-        if let Some(q) = self.monitor.lock().as_ref() {
-            q.clear();
-        }
-    }
     pub fn set_voice_volume(&self, percent: i32) {
         self.voice_volume
             .store(percent.clamp(0, 200) as u32, Ordering::Relaxed);
@@ -467,74 +400,13 @@ impl Lane {
     }
     pub fn finish(&self) {
         let mut t = self.captions.lock();
-        if t.overlay_draft.take().is_none() && t.pending.is_empty() {
+        if t.pending.is_empty() {
             return;
         }
         t.close_pending(self.chat.as_ref());
         t.publish(self.partial_interval, self.chat.as_ref(), true);
         drop(t);
         self.caption_changed();
-    }
-    pub fn finish_translated(&self, silence: Duration) {
-        let mut t = self.captions.lock();
-        if !t
-            .pending
-            .iter()
-            .any(|p| !p.closed && !p.caption.text.is_empty() && p.updated.elapsed() >= silence)
-        {
-            if t.publish(self.partial_interval, self.chat.as_ref(), false) {
-                drop(t);
-                self.caption_changed();
-            }
-            return;
-        }
-        for p in &mut t.pending {
-            p.closed |= !p.caption.text.is_empty() && p.updated.elapsed() >= silence;
-        }
-        t.commit_ready(self.chat.as_ref());
-        t.publish(self.partial_interval, self.chat.as_ref(), true);
-        drop(t);
-        self.caption_changed();
-    }
-    pub fn publish_partial(&self) {
-        if self
-            .captions
-            .lock()
-            .publish(self.partial_interval, self.chat.as_ref(), false)
-        {
-            self.caption_changed();
-        }
-    }
-    pub fn fragment(&self, source: bool, text: &str, speaker: &str) {
-        self.language_fragment(source, text, speaker, "");
-    }
-    pub fn soniox_response(&self, confirmed: Vec<CaptionEvent<'_>>, drafts: Vec<CaptionEvent<'_>>) {
-        let mut t = self.captions.lock();
-        if !self.alive() {
-            return;
-        }
-        let chat = self.chat.as_ref();
-        let has_confirmed = !confirmed.is_empty();
-        let mut force = false;
-        for event in confirmed {
-            match event {
-                event @ CaptionEvent::Text { .. } => {
-                    let first = t.append_event(event);
-                    t.commit_ready(chat);
-                    force |= self.inbound && first;
-                }
-                CaptionEvent::End => {
-                    t.close_pending(chat);
-                    force = true;
-                }
-            }
-        }
-        let changed = t.update_overlay_draft(drafts);
-        let published = has_confirmed && t.publish(self.partial_interval, chat, force);
-        drop(t);
-        if published || changed || (has_confirmed && self.inbound) {
-            self.caption_changed();
-        }
     }
     pub fn language_fragment(&self, source: bool, text: &str, speaker: &str, language: &str) {
         if text.is_empty() {
@@ -786,7 +658,7 @@ mod tests {
     fn first_inbound_words_and_translation_wake_the_overlay_before_the_next_tick() {
         let mut lane = Lane::new(true, 16000, true, Default::default(), None);
         lane.partial_interval = Duration::from_secs(10);
-        lane.fragment(false, "이전 문장", "");
+        lane.language_fragment(false, "이전 문장", "", "");
         lane.finish();
         let (tx, rx) = std::sync::mpsc::channel();
         let render = thread::spawn(move || {
@@ -797,12 +669,12 @@ mod tests {
         });
         let worker = rx.recv().unwrap();
         lane.wake_on_caption(&worker);
-        lane.fragment(true, "Hello", "2");
+        lane.language_fragment(true, "Hello", "2", "");
         rx.recv_timeout(Duration::from_secs(1))
             .expect("caption must wake a parked VR renderer");
         assert_eq!(lane.captions.lock().pending[0].displayed.source, "Hello");
-        lane.fragment(false, "안녕", "2");
-        lane.fragment(false, "하세요", "2");
+        lane.language_fragment(false, "안녕", "2", "");
+        lane.language_fragment(false, "하세요", "2", "");
         assert_eq!(lane.captions.lock().pending[0].displayed.text, "안녕");
         lane.finish();
         assert_eq!(
@@ -826,17 +698,16 @@ mod tests {
             }),
         );
         lane.partial_interval = Duration::from_secs(2);
-        lane.fragment(false, "첫", "");
+        lane.language_fragment(false, "첫", "", "");
         assert_eq!(rx.borrow_and_update().1, "첫");
-        lane.fragment(false, " 문장", "");
+        lane.language_fragment(false, " 문장", "", "");
         assert_eq!(lane.captions.lock().pending[0].displayed.text, "첫");
         assert_eq!(rx.borrow_and_update().1, "첫 문장");
         lane.finish();
         assert!(!rx.has_changed().unwrap());
-        lane.finish_translated(Duration::from_millis(1));
         lane.finish();
         assert!(!rx.has_changed().unwrap());
-        lane.fragment(false, "둘째 문장", "");
+        lane.language_fragment(false, "둘째 문장", "", "");
         lane.finish();
         assert_eq!(rx.borrow_and_update().1, "첫 문장 둘째 문장");
     }

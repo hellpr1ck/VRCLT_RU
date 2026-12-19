@@ -165,7 +165,6 @@ pub enum Action {
     ToggleTranslation,
     ToggleSubtitles,
     Language(String),
-    SubtitleLanguage(String),
     CaptionDisplay(crate::vr::DisplayChange),
     PlacePanel(crate::vr::Placement),
     Microphone(String),

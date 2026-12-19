@@ -340,10 +340,10 @@ mod tests {
             ("2", "두 번째"),
             ("1", "세 번째"),
         ] {
-            lane.fragment(false, words, who);
+            lane.language_fragment(false, words, who, "");
             lane.finish();
         }
-        lane.fragment(false, "말하는 중", "2");
+        lane.language_fragment(false, "말하는 중", "2", "");
         let rows = recent(&lane, Lang::Ru, 3, 7., false);
         assert_eq!(
             rows.iter()

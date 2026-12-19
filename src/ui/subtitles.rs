@@ -582,7 +582,7 @@ mod tests {
     #[test]
     fn overlay_displays_source_only_and_expires_stale_fragments() {
         let lane = Lane::new(true, 16000, true, Context::default(), None);
-        lane.fragment(true, "안녕하세요", "2");
+        lane.language_fragment(true, "안녕하세요", "2", "");
         let recent = |sec| captions::recent(&lane, Lang::Ru, 3, sec, false);
         assert_eq!(recent(7.)[0].body, "안녕하세요");
         lane.captions.lock().pending[0].body_changed = Instant::now() - Duration::from_secs(8);
