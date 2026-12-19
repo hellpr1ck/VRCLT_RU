@@ -33,6 +33,17 @@ const MIN_LANGUAGE_CONFIDENCE: f64 = 0.50;
 static START_LOCK: OnceLock<AsyncMutex<()>> = OnceLock::new();
 static SHARED_SERVER: OnceLock<Mutex<Weak<LocalWhisper>>> = OnceLock::new();
 
+struct ChildGuard(Option<Child>);
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 pub struct LocalWhisper {
     child: Mutex<Child>,
     client: Client,
@@ -78,7 +89,17 @@ impl LocalWhisper {
         fs::create_dir_all(&root).context("Не удалось создать каталог моделей Whisper")?;
 
         let runtime_dir = root.join("runtime");
-        if find_file(&runtime_dir, "whisper-server.exe")?.is_none() {
+        let runtime_marker = root.join("runtime.complete");
+        if !runtime_marker.is_file()
+            || find_file(&runtime_dir, "whisper-server.exe")?.is_none()
+        {
+            if runtime_dir.exists() {
+                tokio::task::spawn_blocking({
+                    let path = runtime_dir.clone();
+                    move || fs::remove_dir_all(path)
+                })
+                .await??;
+            }
             let archive = download_verified(
                 RUNTIME_URL,
                 RUNTIME_MAX_BYTES,
@@ -91,6 +112,7 @@ impl LocalWhisper {
                 extract_zip(&archive, &destination, RUNTIME_MAX_UNPACKED)
             })
             .await??;
+            fs::write(&runtime_marker, b"ready")?;
         }
 
         let server_path = find_file(&runtime_dir, "whisper-server.exe")?
@@ -139,14 +161,22 @@ impl LocalWhisper {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         hide_console(&mut command);
-        let mut child = command
-            .spawn()
-            .with_context(|| format!("Не удалось запустить {}", server_path.display()))?;
+        let mut child = ChildGuard(Some(
+            command
+                .spawn()
+                .with_context(|| format!("Не удалось запустить {}", server_path.display()))?,
+        ));
 
         let started = Instant::now();
         let mut ready = false;
         while started.elapsed() < SERVER_START_TIMEOUT {
-            if let Some(status) = child.try_wait().context("Не удалось проверить whisper-server")? {
+            if let Some(status) = child
+                .0
+                .as_mut()
+                .context("Whisper-процесс потерян")?
+                .try_wait()
+                .context("Не удалось проверить whisper-server")?
+            {
                 bail!("whisper-server завершился при запуске (код: {status})");
             }
             if let Ok(response) = client.get(format!("{base_url}/health")).send().await
@@ -159,11 +189,10 @@ impl LocalWhisper {
         }
 
         if !ready {
-            let _ = child.kill();
-            let _ = child.wait();
             bail!("Whisper не загрузил модель за 90 секунд");
         }
 
+        let child = child.0.take().context("Whisper-процесс потерян после запуска")?;
         Ok(Self {
             child: Mutex::new(child),
             client,
