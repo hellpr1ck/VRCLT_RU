@@ -166,14 +166,14 @@ impl Config {
             cfg.data["translation"]["provider"] = "google".into();
         }
         if matches!(cfg.s("/translation/provider"), "simplytranslate" | "reverso")
-            || !["google", "mymemory", "argos"].contains(&cfg.s("/translation/provider"))
+            || !["google", "mymemory", "libretranslate", "argos"].contains(&cfg.s("/translation/provider"))
         {
             cfg.data["translation"]["provider"] = "google".into();
         }
         if let Some(root) = cfg.data.as_object_mut() {
             root.remove("gigachat");
         }
-        cfg.data["config_version"] = 7.into();
+        cfg.data["config_version"] = 8.into();
         if let Some(lines) = cfg.data["outbound"]["glossary"].as_array() {
             let terms = lines
                 .iter()
@@ -323,7 +323,7 @@ mod tests {
         cfg.save(&path).unwrap();
         let saved = Config::load(&path).unwrap();
         assert_eq!(saved.data["future"]["values"][1], 2);
-        assert_eq!(saved.data["config_version"].as_u64(), Some(7));
+        assert_eq!(saved.data["config_version"].as_u64(), Some(8));
     }
 
     #[test]

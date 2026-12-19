@@ -1,5 +1,5 @@
 # VRCLT settings. User keys stay in %LOCALAPPDATA%\\vrclt\\config.yaml.
-config_version: 7
+config_version: 8
 
 stt:
   provider: voicekit          # voicekit (cloud) | vosk (offline, Russian/English)
@@ -9,7 +9,7 @@ voicekit:
   voice: preset_anna
 
 translation:
-  provider: google          # google | mymemory | argos
+  provider: google          # google | mymemory | libretranslate | argos
 
 tts:
   provider: rhvoice           # rhvoice (offline Windows SAPI) | voicekit

@@ -18,6 +18,7 @@ use tokio::sync::mpsc;
 const VOICE_KIT: &str = "https://ttsapi.ru";
 const MYMEMORY: &str = "https://api.mymemory.translated.net/get";
 const GOOGLE_TRANSLATE: &str = "https://translate.googleapis.com/translate_a/single";
+const LIBRETRANSLATE: &str = "https://translate.lotigara.ru/translate";
 const SAMPLE_RATE: u32 = 16_000;
 const OUTPUT_RATE: u32 = 24_000;
 const MAX_UTTERANCE_SECONDS: usize = 20;
@@ -473,20 +474,37 @@ async fn translate(
     target: &str,
     local_argos: Option<Arc<Mutex<ArgosWorker>>>,
 ) -> Result<String> {
-    match cfg.s("/translation/provider") {
-        // Keep the legacy MyMemory option available, including its established
-        // local Argos fallback. The three new providers report their own errors
-        // rather than silently switching translation engines.
-        "mymemory" => match translate_mymemory(client, text, source, target).await {
-            Ok(result) => Ok(result),
-            Err(primary) => translate_local_argos_fallback(local_argos, text, source, target)
-                .await
-                .map_err(|fallback| anyhow!("MyMemory failed ({primary}); Argos fallback failed ({fallback})")),
-        },
-        "argos" => translate_argos(local_argos, text, source, target).await,
-        "google" => translate_google(client, text, source, target).await,
-        provider => bail!("Неизвестный переводчик: {provider}"),
+    let selected = cfg.s("/translation/provider");
+    let providers: &[&str] = match selected {
+        "google" => &["google", "mymemory", "libretranslate"],
+        "mymemory" => &["mymemory", "google", "libretranslate"],
+        "libretranslate" => &["libretranslate", "google", "mymemory"],
+        "argos" => &["argos"],
+        _ => bail!("Неизвестный переводчик: {selected}"),
+    };
+    let mut failures = Vec::new();
+    for provider in providers {
+        let result = match *provider {
+            "google" => translate_google(client, text, source, target).await,
+            "mymemory" => translate_mymemory(client, text, source, target).await,
+            "libretranslate" => translate_libretranslate(client, text, source, target).await,
+            "argos" => translate_local_argos_fallback(local_argos.clone(), text, source, target).await,
+            _ => unreachable!(),
+        };
+        match result {
+            Ok(translated) if !translated.trim().is_empty() => return Ok(translated),
+            Ok(_) => failures.push(format!("{provider}: пустой результат")),
+            Err(error) => failures.push(format!("{provider}: {error:#}")),
+        }
     }
+    if selected != "argos" {
+        match translate_local_argos_fallback(local_argos, text, source, target).await {
+            Ok(translated) if !translated.trim().is_empty() => return Ok(translated),
+            Ok(_) => failures.push("argos: пустой результат".into()),
+            Err(error) => failures.push(format!("argos: {error:#}")),
+        }
+    }
+    bail!("Все переводчики завершились ошибкой: {}", failures.join(" | "))
 }
 
 async fn translate_local_argos_fallback(
@@ -509,8 +527,31 @@ async fn translate_local_argos_fallback(
     translate_argos(Some(worker), text, local_source, target).await
 }
 
-async fn translate_google(
+async fn translate_libretranslate(
     client: &Client,
+    text: &str,
+    source: &str,
+    target: &str,
+) -> Result<String> {
+    let from = if source.is_empty() || source == "auto" { "auto".to_owned() } else { language_code(source) };
+    let to = language_code(target);
+    ensure!(!to.is_empty(), "Выберите язык перевода");
+    if from == to { return Ok(text.to_owned()); }
+    let response = client
+        .post(LIBRETRANSLATE)
+        .timeout(Duration::from_secs(20))
+        .json(&json!({"q": text, "source": from, "target": to, "format": "text"}))
+        .send()
+        .await
+        .context("Запрос LibreTranslate не выполнен")?;
+    let value = json_response(response, "LibreTranslate").await?;
+    let translated = value["translatedText"].as_str().unwrap_or("").trim().to_owned();
+    ensure!(!translated.is_empty(), "LibreTranslate не вернул перевод");
+    Ok(translated)
+}
+
+async fn translate_google(
+    client,
     text: &str,
     source: &str,
     target: &str,
