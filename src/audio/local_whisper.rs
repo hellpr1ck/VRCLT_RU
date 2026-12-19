@@ -6,7 +6,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Read,
+    io::{Read, Write},
     net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -15,18 +15,24 @@ use std::{
 };
 use tokio::sync::Mutex as AsyncMutex;
 
-const RUNTIME_URL: &str =
+const CPU_RUNTIME_URL: &str =
     "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip";
-const RUNTIME_SHA256: &str =
-    "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b";
+const CPU_RUNTIME_SHA256: &str =
+    "ecca07b277d943e9b9f4712856a144b857271a6b333104e5119e1988e80db582b";
+const CUDA_RUNTIME_URL: &str =
+    "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-win-cuda-12.4.0-x64.zip";
+const CUDA_RUNTIME_SHA256: &str =
+    "34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039";
 const MODEL_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
 const MODEL_SHA256: &str =
     "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21";
 const MODEL_NAME: &str = "ggml-tiny.bin";
 const MODEL_MAX_BYTES: usize = 90 * 1024 * 1024;
-const RUNTIME_MAX_BYTES: usize = 20 * 1024 * 1024;
-const RUNTIME_MAX_UNPACKED: u64 = 50 * 1024 * 1024;
+const CPU_RUNTIME_MAX_BYTES: usize = 20 * 1024 * 1024;
+const CPU_RUNTIME_MAX_UNPACKED: u64 = 50 * 1024 * 1024;
+const CUDA_RUNTIME_MAX_BYTES: usize = 800 * 1024 * 1024;
+const CUDA_RUNTIME_MAX_UNPACKED: u64 = 2 * 1024 * 1024 * 1024;
 const SERVER_START_TIMEOUT: Duration = Duration::from_secs(90);
 const MIN_LANGUAGE_CONFIDENCE: f64 = 0.50;
 
@@ -69,27 +75,110 @@ impl Transcription {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    Cpu,
+    Cuda,
+}
+
+impl Backend {
+    pub fn from_setting(value: &str) -> Self {
+        if value.eq_ignore_ascii_case("cuda") {
+            Self::Cuda
+        } else {
+            Self::Cpu
+        }
+    }
+
+    pub fn setting(self) -> &'static str {
+        match self {
+            Self::Cpu => "cpu",
+            Self::Cuda => "cuda",
+        }
+    }
+
+    fn runtime_dir(self, root: &Path) -> PathBuf {
+        root.join(match self {
+            Self::Cpu => "runtime-cpu",
+            Self::Cuda => "runtime-cuda",
+        })
+    }
+
+    fn marker(self, root: &Path) -> PathBuf {
+        root.join(match self {
+            Self::Cpu => "runtime-cpu.complete",
+            Self::Cuda => "runtime-cuda.complete",
+        })
+    }
+
+    fn runtime_spec(self) -> (&'static str, &'static str, usize, u64) {
+        match self {
+            Self::Cpu => (
+                CPU_RUNTIME_URL,
+                CPU_RUNTIME_SHA256,
+                CPU_RUNTIME_MAX_BYTES,
+                CPU_RUNTIME_MAX_UNPACKED,
+            ),
+            Self::Cuda => (
+                CUDA_RUNTIME_URL,
+                CUDA_RUNTIME_SHA256,
+                CUDA_RUNTIME_MAX_BYTES,
+                CUDA_RUNTIME_MAX_UNPACKED,
+            ),
+        }
+    }
+}
+
+pub struct LocalWhisper {
+    child: Mutex<Child>,
+    client: Client,
+    base_url: String,
+    inference_lock: AsyncMutex<()>,
+    backend: Backend,
+}
+
+#[derive(Clone, Debug)]
+pub struct Transcription {
+    pub text: String,
+    pub language: String,
+    pub confidence: Option<f64>,
+}
+
+impl Transcription {
+    /// Require both Russian as the most likely language and a reasonable
+    /// probability before the microphone channel is allowed to translate.
+    pub fn is_confident_russian(&self) -> bool {
+        self.language == "ru"
+            && self.confidence
+                .map(|probability| probability >= MIN_LANGUAGE_CONFIDENCE)
+                .unwrap_or(false)
+    }
+}
+
 impl LocalWhisper {
-    /// Share one resident CPU-only server between microphone and subtitle lanes.
-    /// The model is loaded once, not once per spoken phrase.
-    pub async fn shared() -> Result<Arc<Self>> {
+    /// Share one resident server between the selected CPU or CUDA backend.
+    pub async fn shared(backend: Backend) -> Result<Arc<Self>> {
         let _guard = START_LOCK.get_or_init(|| AsyncMutex::new(())).lock().await;
         let cache = SHARED_SERVER.get_or_init(|| Mutex::new(Weak::new()));
         if let Some(server) = cache.lock().upgrade() {
+            ensure!(
+                server.backend == backend,
+                "Останови перевод перед переключением Whisper CPU/GPU"
+            );
             return Ok(server);
         }
 
         ensure!(
-            Self::is_installed()?,
-            "Whisper не установлен. Открой раздел «Сервисы» и нажми «Установить Whisper»."
+            Self::is_installed(backend)?,
+            "Выбранный движок Whisper не установлен. Открой «Сервисы» и нажми «Установить»."
         );
-        let server = Arc::new(Self::start().await?);
+        let server = Arc::new(Self::start(backend).await?);
         *cache.lock() = Arc::downgrade(&server);
         Ok(server)
     }
 
-    /// Download and verify the Whisper runtime and model without starting recognition.
-    pub async fn install() -> Result<()> {
+    /// Download the common tiny model and the selected CPU/CUDA runtime.
+    pub async fn install(backend: Backend) -> Result<()> {
         let _guard = START_LOCK.get_or_init(|| AsyncMutex::new(())).lock().await;
         ensure!(
             !SHARED_SERVER
@@ -97,44 +186,20 @@ impl LocalWhisper {
                 .is_some_and(|cache| cache.lock().upgrade().is_some()),
             "Останови перевод перед установкой или удалением Whisper"
         );
+
+        if backend == Backend::Cuda {
+            tokio::task::spawn_blocking(cuda_device_info).await??;
+        }
+
         let root = data_root()?;
         fs::create_dir_all(&root).with_context(|| {
-            format!("Не удалось создать каталог моделей рядом с VRCLT.exe: {}", root.display())
+            format!("Не удалось создать каталог Whisper: {}", root.display())
         })?;
         let legacy_root = legacy_data_root()?;
         let target_root = root.clone();
         tokio::task::spawn_blocking(move || migrate_legacy_install(&legacy_root, &target_root))
             .await??;
 
-        let runtime_dir = root.join("runtime");
-        let runtime_marker = root.join("runtime.complete");
-        if !runtime_marker.is_file()
-            || find_file(&runtime_dir, "whisper-server.exe")?.is_none()
-        {
-            if runtime_dir.exists() {
-                tokio::task::spawn_blocking({
-                    let path = runtime_dir.clone();
-                    move || fs::remove_dir_all(path)
-                })
-                .await??;
-            }
-            let archive = download_verified(
-                RUNTIME_URL,
-                RUNTIME_MAX_BYTES,
-                RUNTIME_SHA256,
-                "Whisper CPU runtime",
-            )
-            .await?;
-            let destination = runtime_dir.clone();
-            tokio::task::spawn_blocking(move || {
-                extract_zip(&archive, &destination, RUNTIME_MAX_UNPACKED)
-            })
-            .await??;
-            fs::write(&runtime_marker, b"ready")?;
-        }
-
-        let server_path = find_file(&runtime_dir, "whisper-server.exe")?
-            .context("В архиве whisper.cpp не найден whisper-server.exe")?;
         let model_path = root.join(MODEL_NAME);
         let model_valid = model_path.is_file()
             && tokio::task::spawn_blocking({
@@ -143,45 +208,140 @@ impl LocalWhisper {
             })
             .await??
             .eq_ignore_ascii_case(MODEL_SHA256);
-        let model_marker = root.join("model.complete");
         if !model_valid {
-            let _ = fs::remove_file(&model_marker);
-            let bytes = download_verified(
+            let stage = download_verified_to_temp(
                 MODEL_URL,
                 MODEL_MAX_BYTES,
                 MODEL_SHA256,
                 "Whisper tiny model",
+                &root,
             )
             .await?;
             let destination = model_path.clone();
-            tokio::task::spawn_blocking(move || fs::write(destination, bytes))
-                .await??;
+            tokio::task::spawn_blocking(move || {
+                stage.persist(destination).map(|_| ()).map_err(|e| e.error)
+            })
+            .await??;
         }
-        fs::write(&model_marker, b"ready")?;
+        fs::write(root.join("model.complete"), b"ready")?;
 
+        let runtime_dir = backend.runtime_dir(&root);
+        let runtime_marker = backend.marker(&root);
+        if !runtime_marker.is_file()
+            || find_file(&runtime_dir, "whisper-server.exe")?.is_none()
+            || (backend == Backend::Cuda
+                && find_file(&runtime_dir, "ggml-cuda.dll")?.is_none())
+        {
+            if runtime_dir.exists() {
+                tokio::task::spawn_blocking({
+                    let path = runtime_dir.clone();
+                    move || fs::remove_dir_all(path)
+                })
+                .await??;
+            }
+
+            let (url, digest, max_bytes, max_unpacked) = backend.runtime_spec();
+            let archive = download_verified_to_temp(
+                url,
+                max_bytes,
+                digest,
+                match backend {
+                    Backend::Cpu => "Whisper CPU runtime",
+                    Backend::Cuda => "Whisper CUDA runtime",
+                },
+                &root,
+            )
+            .await?;
+
+            let stage_dir = root.join(match backend {
+                Backend::Cpu => "runtime-cpu.installing",
+                Backend::Cuda => "runtime-cuda.installing",
+            });
+            if stage_dir.exists() {
+                let old = stage_dir.clone();
+                tokio::task::spawn_blocking(move || fs::remove_dir_all(old)).await??;
+            }
+            let archive_path = archive.path().to_path_buf();
+            let stage_target = stage_dir.clone();
+            tokio::task::spawn_blocking(move || {
+                extract_zip_file(&archive_path, &stage_target, max_unpacked)?;
+                find_file(&stage_target, "whisper-server.exe")?
+                    .context("В архиве Whisper не найден whisper-server.exe")?;
+                if backend == Backend::Cuda {
+                    find_file(&stage_target, "ggml-cuda.dll")?
+                        .context("В CUDA-архиве Whisper не найден ggml-cuda.dll")?;
+                }
+                drop(archive);
+                Ok::<_, anyhow::Error>(())
+            })
+            .await??;
+
+            if runtime_dir.exists() {
+                let old = runtime_dir.clone();
+                tokio::task::spawn_blocking(move || fs::remove_dir_all(old)).await??;
+            }
+            tokio::task::spawn_blocking({
+                let stage = stage_dir.clone();
+                let destination = runtime_dir.clone();
+                move || fs::rename(stage, destination)
+            })
+            .await??;
+            fs::write(&runtime_marker, b"ready")?;
+        }
+
+        ensure!(Self::is_installed(backend)?, "Whisper не прошёл проверку установки");
         Ok(())
     }
 
-    /// Verify the runtime marker, executable and complete model before showing Installed.
-    pub fn is_installed() -> Result<bool> {
+    pub fn is_model_installed() -> Result<bool> {
         let root = data_root()?;
-        if !root.join("runtime.complete").is_file() {
-            return Ok(false);
-        }
-        let runtime_dir = root.join("runtime");
-        if find_file(&runtime_dir, "whisper-server.exe")?.is_none() {
-            return Ok(false);
-        }
         if !root.join("model.complete").is_file() {
             return Ok(false);
         }
-        let model = root.join(MODEL_NAME);
-        Ok(fs::metadata(model)
+        Ok(fs::metadata(root.join(MODEL_NAME))
             .map(|metadata| metadata.len() >= 70 * 1024 * 1024)
             .unwrap_or(false))
     }
 
-    /// Remove only files owned by VRCLT's Whisper component.
+    pub fn is_installed(backend: Backend) -> Result<bool> {
+        let root = data_root()?;
+        if !root.join("model.complete").is_file() || !backend.marker(&root).is_file() {
+            return Ok(false);
+        }
+        let model = root.join(MODEL_NAME);
+        if !fs::metadata(model)
+            .map(|metadata| metadata.len() >= 70 * 1024 * 1024)
+            .unwrap_or(false)
+        {
+            return Ok(false);
+        }
+        let runtime = backend.runtime_dir(&root);
+        if find_file(&runtime, "whisper-server.exe")?.is_none() {
+            return Ok(false);
+        }
+        if backend == Backend::Cuda && find_file(&runtime, "ggml-cuda.dll")?.is_none() {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    pub fn uninstall_backend(backend: Backend) -> Result<()> {
+        ensure!(
+            !SHARED_SERVER
+                .get()
+                .is_some_and(|cache| cache.lock().upgrade().is_some()),
+            "Останови перевод перед удалением Whisper"
+        );
+        let root = data_root()?;
+        let runtime = backend.runtime_dir(&root);
+        let marker = backend.marker(&root);
+        if runtime.exists() {
+            fs::remove_dir_all(runtime).context("Не удалось удалить движок Whisper")?;
+        }
+        let _ = fs::remove_file(marker);
+        Ok(())
+    }
+
     pub fn uninstall() -> Result<()> {
         ensure!(
             !SHARED_SERVER
@@ -196,17 +356,19 @@ impl LocalWhisper {
         Ok(())
     }
 
-    async fn start() -> Result<Self> {
+    async fn start(backend: Backend) -> Result<Self> {
         let root = data_root()?;
-        let runtime_dir = root.join("runtime");
         ensure!(
-            root.join("runtime.complete").is_file(),
-            "Whisper runtime не установлен. Открой раздел «Сервисы» и нажми «Установить Whisper»."
+            Self::is_installed(backend)?,
+            "Выбранный движок Whisper не установлен"
         );
+        if backend == Backend::Cuda {
+            tokio::task::spawn_blocking(cuda_device_info).await??;
+        }
+        let runtime_dir = backend.runtime_dir(&root);
         let server_path = find_file(&runtime_dir, "whisper-server.exe")?
             .context("Не найден установленный whisper-server.exe")?;
         let model_path = root.join(MODEL_NAME);
-        ensure!(model_path.is_file(), "Не найдена модель Whisper tiny");
         let model_valid = tokio::task::spawn_blocking({
             let path = model_path.clone();
             move || file_sha256(&path)
@@ -231,18 +393,26 @@ impl LocalWhisper {
         command
             .arg("-m")
             .arg(&model_path)
-             .args(["-t", "1", "-l", "auto", "--host", "127.0.0.1", "--port"])
-            .arg(port.to_string())
-            .arg("-ng")
+            .args(["-t", "1", "-l", "auto", "--host", "127.0.0.1", "--port"])
+            .arg(port.to_string());
+        if backend == Backend::Cpu {
+            command.arg("-ng");
+        }
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         hide_console(&mut command);
-        let mut child = ChildGuard(Some(
-            command
-                .spawn()
-                .with_context(|| format!("Не удалось запустить {}", server_path.display()))?,
-        ));
+        let spawned = command
+            .spawn()
+            .with_context(|| format!("Не удалось запустить {}", server_path.display()))?;
+        if let Err(error) = crate::platform::assign_child_process(spawned.id()) {
+            let mut child = spawned;
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error).context("Не удалось зарегистрировать Whisper для корректного завершения");
+        }
+        let mut child = ChildGuard(Some(spawned));
 
         let started = Instant::now();
         let mut ready = false;
@@ -279,6 +449,7 @@ impl LocalWhisper {
             client,
             base_url,
             inference_lock: AsyncMutex::new(()),
+            backend,
         })
     }
 
