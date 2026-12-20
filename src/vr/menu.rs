@@ -207,6 +207,8 @@ mod tests {
             routes: [None, None],
             running: true,
             cable: Cable::Missing,
+            mic_muted: false,
+            tts_voices: Vec::new(),
         };
         let mut menu = Menu::default();
         for state in [Cable::Missing, Cable::Inactive, Cable::Unknown] {
@@ -245,6 +247,8 @@ mod tests {
             running: true,
             routes: [None, None],
             outputs: vec![],
+            mic_muted: false,
+            tts_voices: Vec::new(),
         };
         let mut menu = Menu {
             screen: Screen::Microphones,
