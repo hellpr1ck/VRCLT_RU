@@ -300,14 +300,13 @@ impl Layout {
                             Command::SystemSetting { path: "/stt/whisper_backend", value });
                         self.center(r(x + 8, 313, 312, 58), label, 24, true, if selected { TEXT } else { MUTE });
                     }
-                    if v.installing && v.install_name.starts_with("Whisper") {
-                        self.label(
-                            r(27, 375, 660, 28),
-                            &v.install_status,
-                            18,
-                            false,
-                            MINT,
-                        );
+                    if v.installing {
+                        let status = if v.install_name.starts_with("Whisper") {
+                            v.install_status.as_str()
+                        } else {
+                            l.t("Уже выполняется другая установка.", "Another installation is already running.", "", "")
+                        };
+                        self.label(r(27, 375, 660, 28), status, 17, false, MINT);
                     } else if !v.install_status.is_empty() && v.install_name.is_empty() {
                         self.label(
                             r(27, 374, 660, 31),
