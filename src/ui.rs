@@ -43,6 +43,7 @@ pub struct Studio {
     osc_health: Arc<std::sync::atomic::AtomicU8>,
     running: bool,
     mic_muted: bool,
+    vr_system_redirect: Option<usize>,
     pending_volume: Option<(i32, Instant)>,
     rt: Runtime,
     routes: [Option<Route>; 2],
@@ -273,6 +274,7 @@ impl Studio {
             osc_health: Default::default(),
             running: false,
             mic_muted: false,
+            vr_system_redirect: None,
             pending_volume: None,
             rt,
             routes: [None, None],
@@ -599,10 +601,18 @@ impl Studio {
         self.update_vr();
     }
     fn start(&mut self, ctx: &Context) {
+        self.vr_system_redirect = None;
+        self.update_vr();
         if let Err((n, e)) = Self::validate(&self.cfg, self.lang, self.cable()) {
             self.start_vr(ctx);
             self.setup_page(n);
-            self.error = e;
+            self.error = e.clone();
+            if n == 1 {
+                self.vr_system_redirect = Some(
+                    crate::vr::wrist::settings_page_for_issue(&e, &self.cfg),
+                );
+                self.update_vr();
+            }
             return;
         }
         self.stop();
@@ -666,6 +676,7 @@ impl Studio {
             installing,
             install_name: self.install_name.clone(),
             install_status,
+            system_redirect: self.vr_system_redirect,
         }
     }
     fn route(&mut self, i: usize, ctx: &Context) {
