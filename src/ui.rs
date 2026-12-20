@@ -609,7 +609,7 @@ impl Studio {
             self.error = e.clone();
             if n == 1 {
                 self.vr_system_redirect = Some(
-                    crate::vr::wrist::settings_page_for_issue(&e, &self.cfg),
+                    crate::vr::settings_page_for_issue(&e, &self.cfg),
                 );
                 self.update_vr();
             }
