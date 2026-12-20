@@ -260,7 +260,10 @@ impl Layout {
             l.t("Распознавание", "Recognition", "", ""),
             l.t("Перевод", "Translation", "", ""),
             l.t("Озвучка", "Speech", "", ""),
-        ].into_iter().enumerate() {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let x = 24 + i as i32 * 228;
             let selected = page == i;
             self.button(
@@ -269,8 +272,15 @@ impl Layout {
                 Some(if selected { SKY } else { LINE }),
                 Command::Open(Screen::System { page: i }),
             );
-            self.center(r(x + 5, 92, 206, 48), label, 22, true, if selected { TEXT } else { MUTE });
+            self.center(
+                r(x + 5, 92, 206, 48),
+                label,
+                22,
+                true,
+                if selected { TEXT } else { MUTE },
+            );
         }
+
         let (route_status, route_error) = live_status(v, l);
         let heading = match page.min(2) {
             0 => l.t("Распознавание речи", "Speech recognition", "", ""),
@@ -282,39 +292,89 @@ impl Layout {
         } else {
             self.label(r(27, 151, 660, 36), heading, 25, true, TEXT);
         }
+
         match page.min(2) {
             0 => {
                 for (i, (provider, label)) in [
                     ("voicekit", "Voice Kit · облако"),
                     ("whisper", "Whisper · локально"),
-                ].into_iter().enumerate() {
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     let x = 24 + i as i32 * 344;
                     let selected = v.cfg.s("/stt/provider") == provider;
-                    self.button(r(x, 194, 328, 67), if selected { SOFT } else { PAPER }, Some(if selected { SKY } else { LINE }),
-                        Command::SystemSetting { path: "/stt/provider", value: provider });
-                    self.center(r(x + 8, 194, 312, 67), label, 25, true, if selected { TEXT } else { MUTE });
+                    self.button(
+                        r(x, 194, 328, 67),
+                        if selected { SOFT } else { PAPER },
+                        Some(if selected { SKY } else { LINE }),
+                        Command::SystemSetting {
+                            path: "/stt/provider",
+                            value: provider,
+                        },
+                    );
+                    self.center(
+                        r(x + 8, 194, 312, 67),
+                        label,
+                        25,
+                        true,
+                        if selected { TEXT } else { MUTE },
+                    );
                 }
+
                 if v.cfg.s("/stt/provider") == "whisper" {
                     let backend = v.cfg.s("/stt/whisper_backend");
                     let installed = crate::audio::local_whisper::LocalWhisper::is_installed(
-                        crate::audio::local_whisper::Backend::from_setting(backend)
-                    ).unwrap_or(false);
-                    self.label(r(27, 256, 660, 26),
-                        if installed { l.t("Whisper установлен", "Whisper is installed", "", "") }
-                        else { l.t("Whisper не установлен", "Whisper is not installed", "", "") },
-                        20, false, if installed { MINT } else { MUTE });
-                    for (i, (value, label)) in [("cpu", "CPU"), ("cuda", "CUDA / GPU")].into_iter().enumerate() {
+                        crate::audio::local_whisper::Backend::from_setting(backend),
+                    )
+                    .unwrap_or(false);
+                    self.label(
+                        r(27, 256, 660, 26),
+                        if installed {
+                            l.t("Whisper установлен", "Whisper is installed", "", "")
+                        } else {
+                            l.t("Whisper не установлен", "Whisper is not installed", "", "")
+                        },
+                        20,
+                        false,
+                        if installed { MINT } else { MUTE },
+                    );
+
+                    for (i, (value, label)) in
+                        [("cpu", "CPU"), ("cuda", "CUDA / GPU")]
+                            .into_iter()
+                            .enumerate()
+                    {
                         let x = 24 + i as i32 * 344;
                         let selected = backend == value;
-                        self.button(r(x, 290, 328, 50), if selected { SOFT } else { PAPER }, Some(if selected { SKY } else { LINE }),
-                            Command::SystemSetting { path: "/stt/whisper_backend", value });
-                        self.center(r(x + 8, 290, 312, 50), label, 24, true, if selected { TEXT } else { MUTE });
+                        self.button(
+                            r(x, 290, 328, 50),
+                            if selected { SOFT } else { PAPER },
+                            Some(if selected { SKY } else { LINE }),
+                            Command::SystemSetting {
+                                path: "/stt/whisper_backend",
+                                value,
+                            },
+                        );
+                        self.center(
+                            r(x + 8, 290, 312, 50),
+                            label,
+                            24,
+                            true,
+                            if selected { TEXT } else { MUTE },
+                        );
                     }
+
                     if v.installing {
                         let status = if v.install_name.starts_with("Whisper") {
                             v.install_status.as_str()
                         } else {
-                            l.t("Уже выполняется другая установка.", "Another installation is already running.", "", "")
+                            l.t(
+                                "Уже выполняется другая установка.",
+                                "Another installation is already running.",
+                                "",
+                                "",
+                            )
                         };
                         self.label(r(27, 348, 660, 28), status, 17, false, MINT);
                     } else if !v.install_status.is_empty() && v.install_name.is_empty() {
@@ -341,9 +401,18 @@ impl Layout {
                         );
                     }
                 } else {
-                    self.label(r(27, 286, 660, 58),
-                        l.t("Ключ Voice Kit настраивается в настольных настройках.", "Set the Voice Kit API key in desktop settings.", "", ""),
-                        20, false, MUTE);
+                    self.label(
+                        r(27, 286, 660, 58),
+                        l.t(
+                            "Ключ Voice Kit настраивается в настольных настройках.",
+                            "Set the Voice Kit API key in desktop settings.",
+                            "",
+                            "",
+                        ),
+                        20,
+                        false,
+                        MUTE,
+                    );
                 }
             }
             1 => {
@@ -352,13 +421,29 @@ impl Layout {
                     ("mymemory", "MyMemory"),
                     ("libretranslate", "LibreTranslate"),
                     ("argos", "Argos · локально"),
-                ].into_iter().enumerate() {
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     let x = 24 + (i % 2) as i32 * 344;
                     let y = 194 + (i / 2) as i32 * 78;
                     let selected = v.cfg.s("/translation/provider") == provider;
-                    self.button(r(x, y, 328, 64), if selected { SOFT } else { PAPER }, Some(if selected { SKY } else { LINE }),
-                        Command::SystemSetting { path: "/translation/provider", value: provider });
-                    self.center(r(x + 8, y, 312, 64), label, 24, true, if selected { TEXT } else { MUTE });
+                    self.button(
+                        r(x, y, 328, 64),
+                        if selected { SOFT } else { PAPER },
+                        Some(if selected { SKY } else { LINE }),
+                        Command::SystemSetting {
+                            path: "/translation/provider",
+                            value: provider,
+                        },
+                    );
+                    self.center(
+                        r(x + 8, y, 312, 64),
+                        label,
+                        24,
+                        true,
+                        if selected { TEXT } else { MUTE },
+                    );
                 }
             }
             _ => {
@@ -366,61 +451,171 @@ impl Layout {
                     ("voicekit", "Voice Kit"),
                     ("kokoro", "Kokoro · local"),
                     ("piper", "Piper · local"),
-                ].into_iter().enumerate() {
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     let x = 24 + i as i32 * 228;
                     let selected = v.cfg.s("/tts/provider") == provider;
-                    self.button(r(x, 194, 216, 64), if selected { SOFT } else { PAPER }, Some(if selected { SKY } else { LINE }),
-                        Command::SystemSetting { path: "/tts/provider", value: provider });
-                    self.center(r(x + 6, 194, 204, 64), label, 22, true, if selected { TEXT } else { MUTE });
+                    self.button(
+                        r(x, 194, 216, 64),
+                        if selected { SOFT } else { PAPER },
+                        Some(if selected { SKY } else { LINE }),
+                        Command::SystemSetting {
+                            path: "/tts/provider",
+                            value: provider,
+                        },
+                    );
+                    self.center(
+                        r(x + 6, 194, 204, 64),
+                        label,
+                        22,
+                        true,
+                        if selected { TEXT } else { MUTE },
+                    );
                 }
+
                 if matches!(v.cfg.s("/tts/provider"), "kokoro" | "piper") {
-                    let current = if v.cfg.s("/tts/provider") == "kokoro" { v.cfg.s("/tts/kokoro_voice") } else { v.cfg.s("/tts/piper_voice") };
+                    let current = if v.cfg.s("/tts/provider") == "kokoro" {
+                        v.cfg.s("/tts/kokoro_voice")
+                    } else {
+                        v.cfg.s("/tts/piper_voice")
+                    };
                     let selected = v.tts_voices.iter().find(|voice| voice.id == current);
-                    self.label(r(27, 270, 660, 32),
-                        selected.map(|voice| voice.name.as_str()).unwrap_or(current),
-                        21, true, if selected.is_some() { MINT } else { ALERT });
-                    self.label(r(27, 302, 660, 25),
-                        if selected.is_some() { l.t("Голос скачан", "Voice downloaded", "", "") }
-                        else { l.t("Нет скачанного голоса для выбранного языка", "No downloaded voice for the selected language", "", "") },
-                        18, false, if selected.is_some() { MINT } else { MUTE });
-                    self.button(r(24, 334, 672, 44), PAPER, Some(LINE), Command::Open(Screen::Voices { page: 0 }));
-                    self.center(r(34, 334, 652, 44), l.t("Выбрать скачанный голос", "Choose an installed voice", "", ""), 22, true, TEXT);
+                    self.label(
+                        r(27, 270, 660, 32),
+                        selected
+                            .map(|voice| voice.name.as_str())
+                            .unwrap_or(current),
+                        21,
+                        true,
+                        if selected.is_some() { MINT } else { ALERT },
+                    );
+                    self.label(
+                        r(27, 302, 660, 25),
+                        if selected.is_some() {
+                            l.t("Голос скачан", "Voice downloaded", "", "")
+                        } else {
+                            l.t(
+                                "Нет скачанного голоса для выбранного языка",
+                                "No downloaded voice for the selected language",
+                                "",
+                                "",
+                            )
+                        },
+                        18,
+                        false,
+                        if selected.is_some() { MINT } else { MUTE },
+                    );
+                    self.button(
+                        r(24, 334, 672, 44),
+                        PAPER,
+                        Some(LINE),
+                        Command::Open(Screen::Voices { page: 0 }),
+                    );
+                    self.center(
+                        r(34, 334, 652, 44),
+                        l.t("Выбрать скачанный голос", "Choose an installed voice", "", ""),
+                        22,
+                        true,
+                        TEXT,
+                    );
                 } else {
-                    self.label(r(27, 280, 660, 55),
-                        l.t("Ключ и варианты голоса Voice Kit настраиваются на ПК.", "Configure the Voice Kit API key and voice on the desktop.", "", ""),
-                        20, false, MUTE);
+                    self.label(
+                        r(27, 280, 660, 55),
+                        l.t(
+                            "Ключ и варианты голоса Voice Kit настраиваются на ПК.",
+                            "Configure the Voice Kit API key and voice on the desktop.",
+                            "",
+                            "",
+                        ),
+                        20,
+                        false,
+                        MUTE,
+                    );
                 }
             }
         }
     }
+
     fn voices(&mut self, v: &View, l: Lang, page: usize) {
         let last = v.tts_voices.len().saturating_sub(1) / 5;
         let page = page.min(last);
-        self.label(r(27, 91, 430, 50),
-            l.t("Установленные голоса для выбранного языка", "Installed voices for the selected language", "", ""),
-            25, true, TEXT);
-        self.icon_button(r(469, 94, 55, 45), Icon::Back,
-            (page > 0).then_some(Command::Open(Screen::Voices { page: page - 1 })));
-        self.center(r(528, 94, 110, 45), &format!("{}/{}", page + 1, last + 1), 22, false, MUTE);
-        self.icon_button(r(642, 94, 55, 45), Icon::Next,
-            (page < last).then_some(Command::Open(Screen::Voices { page: page + 1 })));
+        self.label(
+            r(27, 91, 430, 50),
+            l.t(
+                "Установленные голоса для выбранного языка",
+                "Installed voices for the selected language",
+                "",
+                "",
+            ),
+            25,
+            true,
+            TEXT,
+        );
+        self.icon_button(
+            r(469, 94, 55, 45),
+            Icon::Back,
+            (page > 0).then_some(Command::Open(Screen::Voices { page: page - 1 })),
+        );
+        self.center(
+            r(528, 94, 110, 45),
+            &format!("{}/{}", page + 1, last + 1),
+            22,
+            false,
+            MUTE,
+        );
+        self.icon_button(
+            r(642, 94, 55, 45),
+            Icon::Next,
+            (page < last).then_some(Command::Open(Screen::Voices { page: page + 1 })),
+        );
+
         if v.tts_voices.is_empty() {
-            self.label(r(35, 177, 650, 66),
-                l.t("Для этого языка нет скачанных голосов. Установи голос в настольных настройках озвучки.", "No voices are installed for this language. Install one in desktop speech settings.", "", ""),
-                22, false, MUTE);
+            self.label(
+                r(35, 177, 650, 66),
+                l.t(
+                    "Для этого языка нет скачанных голосов. Установи голос в настольных настройках озвучки.",
+                    "No voices are installed for this language. Install one in desktop speech settings.",
+                    "",
+                    "",
+                ),
+                22,
+                false,
+                MUTE,
+            );
             return;
         }
-        let current = if v.cfg.s("/tts/provider") == "kokoro" { v.cfg.s("/tts/kokoro_voice") } else { v.cfg.s("/tts/piper_voice") };
+
+        let current = if v.cfg.s("/tts/provider") == "kokoro" {
+            v.cfg.s("/tts/kokoro_voice")
+        } else {
+            v.cfg.s("/tts/piper_voice")
+        };
         for (i, voice) in v.tts_voices.iter().skip(page * 5).take(5).enumerate() {
             let y = 151 + i as i32 * 46;
             let selected = voice.id == current;
-            self.button(r(24, y, 672, 41), if selected { SOFT } else { PAPER }, Some(if selected { MINT } else { LINE }),
-                Command::TtsVoice { voice: voice.id.clone(), language: voice.language.clone() });
-            if selected { self.icon(39, y + 10, 20, Icon::Check, MINT); }
-            let label = format!("{}  ·  {}", voice.name, l.t("Скачан", "Downloaded", "", ""));
+            self.button(
+                r(24, y, 672, 41),
+                if selected { SOFT } else { PAPER },
+                Some(if selected { MINT } else { LINE }),
+                Command::TtsVoice {
+                    voice: voice.id.clone(),
+                    language: voice.language.clone(),
+                },
+            );
+            if selected {
+                self.icon(39, y + 10, 20, Icon::Check, MINT);
+            }
+            let label = format!(
+                "{}  ·  {}",
+                voice.name,
+                l.t("Скачан", "Downloaded", "", "")
+            );
             self.label(r(72, y, 600, 41), &label, 22, selected, TEXT);
         }
     }
+
     fn voice(&mut self, v: &View, l: Lang, page: usize) {
         let volume = v.cfg.voice_volume();
         if v.cfg.s("/app/mode") != "vrchat" && v.cfg.b("/outbound/text_only") {
