@@ -24,6 +24,7 @@ pub use placement::Placement;
 pub(crate) use wrist::settings_page_for_issue;
 use placement::{Panel, Pose, Size};
 use std::{
+    collections::VecDeque,
     ffi::CString,
     fs,
     sync::{
@@ -38,9 +39,10 @@ use std::{
 type Routes = [Option<Arc<Lane>>; 2];
 pub struct View {
     pub cfg: Config,
-    pub cable: crate::setup::Cable,
     pub outputs: Vec<String>,
     pub routes: Routes,
+    pub past_captions: [VecDeque<(Instant, Caption)>; 2],
+    pub conversation_cleared_at: Option<Instant>,
     pub running: bool,
     pub mic_muted: bool,
     pub tts_voices: Vec<crate::audio::local_tts::InstalledVoice>,
@@ -442,6 +444,9 @@ fn render(
         let mut last_lane_status: Option<Vec<(crate::runtime::Phase, String, String, String)>> = None;
         let mut last_startup_issue: Option<String> = None;
         let mut last_system_redirect: Option<Option<usize>> = None;
+        let mut last_dialogue = Vec::<crate::captions::Row>::new();
+        let mut last_dialogue_update = Instant::now();
+        let mut last_dialogue_visible = false;
         let mut health = Instant::now();
         let hz = sys.GetFloatTrackedDeviceProperty.unwrap()(
             0,
@@ -620,6 +625,30 @@ fn render(
                     send(action);
                 }
             }
+            let dialogue_visible = menu.screen == wrist::Screen::Captions
+                || menu.dashboard == wrist::Screen::Captions;
+            if dialogue_visible
+                && (!last_dialogue_visible
+                    || last_dialogue_update.elapsed() >= Duration::from_millis(120)
+                    || view_changed)
+            {
+                let conversation = crate::captions::conversation(
+                    &view.routes,
+                    &view.past_captions,
+                    view.conversation_cleared_at,
+                    l,
+                    c.b("/overlay/show_source"),
+                )
+                .into_iter()
+                .map(|(_, row)| row)
+                .collect::<Vec<_>>();
+                if conversation != last_dialogue {
+                    last_dialogue = conversation;
+                    menu.dirty = true;
+                }
+                last_dialogue_update = Instant::now();
+            }
+            last_dialogue_visible = dialogue_visible;
             if let Some(renderer) = &renderer {
                 if last_sub != Some(hands.captions) {
                     pointer::relative(ov, sub, 0, hands.captions)?;
@@ -694,14 +723,14 @@ fn render(
             }
             if menu.dirty || view_changed {
                 if dash != 0 {
-                    let next = dashboard::layout(&menu, &view, l);
+                    let next = dashboard::layout_with_dialogue(&menu, &view, l, &last_dialogue);
                     if next != dash_layout {
                         dash_layout = next;
                         dash_changed = true;
                     }
                 }
                 if wrist != 0 {
-                    let next = wrist::Layout::build(&menu, &view, l);
+                    let next = wrist::Layout::build_with_dialogue(&menu, &view, l, &last_dialogue);
                     if next != layout {
                         layout = next;
                         changed = true;

@@ -98,6 +98,15 @@ pub(super) fn title(screen: Screen, l: Lang) -> &'static str {
 }
 
 pub fn layout(menu: &Menu, v: &View, l: Lang) -> Layout {
+    layout_with_dialogue(menu, v, l, &[])
+}
+
+pub fn layout_with_dialogue(
+    menu: &Menu,
+    v: &View,
+    l: Lang,
+    dialogue: &[crate::captions::Row],
+) -> Layout {
     let mut ui = Layout::new(WIDTH, HEIGHT);
     let screen = menu.dashboard;
     ui.surface(r(0, 0, WIDTH, HEIGHT), 18, CANVAS, Some(LINE), None);
@@ -198,7 +207,7 @@ pub fn layout(menu: &Menu, v: &View, l: Lang) -> Layout {
         live(&mut ui, v, l);
     } else {
         let mut content = Layout::default();
-        content.body(screen, menu, v, l);
+        content.body_with_dialogue(screen, menu, v, l, dialogue);
         ui.append_at(content, 232, 29);
         if matches!(screen, Screen::Microphones | Screen::Captions) {
             let inbound = screen == Screen::Captions;

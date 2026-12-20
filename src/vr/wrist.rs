@@ -87,25 +87,37 @@ impl Layout {
         }
         self.fill(r(1, 79, WIDTH - 2, 1), 0, LINE);
     }
-    fn footer(&mut self, screen: Screen, l: Lang) {
+    fn footer(&mut self, screen: Screen, l: Lang, v: &View) {
         self.fill(r(24, 394, 672, 1), 0, LINE);
+        self.button(
+            r(24, 407, 52, 54),
+            if v.mic_muted { SOFT } else { PAPER },
+            Some(if v.mic_muted { ALERT } else { LINE }),
+            Command::MuteMicrophone,
+        );
+        self.icon(
+            38,
+            421,
+            24,
+            if v.mic_muted { Icon::MicOff } else { Icon::Mic },
+            if v.mic_muted { ALERT } else { SKY },
+        );
         let live = matches!(screen, Screen::Live | Screen::Languages { .. });
-        for (i, id, dest, active) in [
-            (0, Icon::Talk, Screen::Live, live),
-            (1, Icon::Settings, Screen::Settings, !live),
+        for (id, dest, active, x, width) in [
+            (Icon::Talk, Screen::Live, live, 84, 292),
+            (Icon::Settings, Screen::Settings, !live, 384, 312),
         ] {
-            let x = 24 + i * 342;
             self.button(
-                r(x, 407, 330, 54),
+                r(x, 407, width, 54),
                 if active { SOFT } else { INK },
                 if active { Some(SKY) } else { Some(LINE) },
                 Command::Open(dest),
             );
-            self.icon(x + 44, 421, 26, id, if active { SKY } else { MUTE });
+            self.icon(x + 24, 421, 26, id, if active { SKY } else { MUTE });
             self.center(
-                r(x + 73, 409, 194, 50),
+                r(x + 58, 409, width - 68, 50),
                 title(dest, l),
-                28,
+                27,
                 true,
                 if active { TEXT } else { MUTE },
             );
@@ -195,27 +207,14 @@ impl Layout {
                 );
             }
         }
-        self.button(
-            r(296, 356, 56, 38),
-            if v.mic_muted { SOFT } else { INK },
-            Some(if v.mic_muted { ALERT } else { LINE }),
-            Command::MuteMicrophone,
-        );
-        self.icon(
-            312,
-            363,
-            24,
-            if v.mic_muted { Icon::MicOff } else { Icon::Mic },
-            if v.mic_muted { ALERT } else { SKY },
-        );
         let (status, error_page) = live_status(v, l);
         if let Some(page) = error_page {
-            self.button(r(380, 365, 304, 26), INK, Some(ALERT), Command::Open(Screen::System { page }));
+            self.button(r(24, 365, 672, 26), INK, Some(ALERT), Command::Open(Screen::System { page }));
         } else {
-            self.surface(r(380, 365, 304, 26), 8, INK, Some(LINE), None);
+            self.surface(r(24, 365, 672, 26), 8, INK, Some(LINE), None);
         }
         self.label(
-            r(389, 365, 286, 26),
+            r(34, 365, 652, 26),
             &status,
             16,
             false,
@@ -713,18 +712,18 @@ impl Layout {
         min: bool,
         max: bool,
     ) {
-        self.surface(r(x, 99, 328, 130), 12, PAPER, Some(LINE), None);
-        self.label(r(x + 16, 108, 295, 39), label, 24, false, MUTE);
-        self.icon_button(r(x + 13, 156, 65, 57), Icon::Minus, (!min).then_some(minus));
-        self.center(r(x + 81, 152, 166, 64), &val, 37, true, TEXT);
-        self.icon_button(r(x + 250, 156, 65, 57), Icon::Plus, (!max).then_some(plus));
+        self.surface(r(x, 99, 328, 118), 12, PAPER, Some(LINE), None);
+        self.label(r(x + 16, 105, 295, 34), label, 24, false, MUTE);
+        self.icon_button(r(x + 13, 145, 65, 57), Icon::Minus, (!min).then_some(minus));
+        self.center(r(x + 81, 141, 166, 64), &val, 37, true, TEXT);
+        self.icon_button(r(x + 250, 145, 65, 57), Icon::Plus, (!max).then_some(plus));
     }
     fn switch_line(&mut self, y: i32, label: &str, on: bool, cmd: Command) {
-        self.button(r(24, y, 672, 60), PAPER, Some(LINE), cmd);
-        self.label(r(44, y + 2, 545, 56), label, 28, true, TEXT);
-        self.toggle(621, y + 15, on, SKY);
+        self.button(r(24, y, 672, 52), PAPER, Some(LINE), cmd);
+        self.label(r(44, y + 2, 545, 48), label, 27, true, TEXT);
+        self.toggle(621, y + 11, on, SKY);
     }
-    fn captions(&mut self, v: &View, l: Lang) {
+    fn captions(&mut self, v: &View, l: Lang, dialogue: &[crate::captions::Row]) {
         let c = &v.cfg;
         let font = c.n("/overlay/font_size", 27.);
         let width = c.n("/overlay/width_m", 0.9);
@@ -747,11 +746,35 @@ impl Layout {
             width >= 1.6,
         );
         self.switch_line(
-            243,
+            224,
             l.t("원문 표시", "Show original text", "原文を表示", "显示原文"),
             c.b("/overlay/show_source"),
             Command::Original,
         );
+        self.surface(r(24, 284, 672, 107), 12, INK, Some(LINE), None);
+        self.label(
+            r(40, 287, 640, 20),
+            l.t("Последние реплики", "Recent conversation", "最近の会話", "最近对话"),
+            17,
+            true,
+            MUTE,
+        );
+        if dialogue.is_empty() {
+            self.label(
+                r(40, 309, 640, 76),
+                l.t(
+                    "Здесь появятся оригинал и перевод диалога.",
+                    "Original speech and translations will appear here.",
+                    "原文と翻訳がここに表示されます。",
+                    "原文和译文会显示在这里。",
+                ),
+                16,
+                false,
+                MUTE,
+            );
+        } else {
+            self.transcript(r(40, 309, 640, 76), dialogue, 13);
+        }
     }
     fn placement(&mut self, m: &Menu, v: &View, l: Lang) {
         for (i, (panel, id, label, subtitle, enabled)) in [
@@ -982,12 +1005,19 @@ impl Layout {
             self.label(r(74, y + 1, 604, 40), name, 26, selected, TEXT);
         }
     }
-    pub(super) fn body(&mut self, screen: Screen, m: &Menu, v: &View, l: Lang) {
+    pub(super) fn body_with_dialogue(
+        &mut self,
+        screen: Screen,
+        m: &Menu,
+        v: &View,
+        l: Lang,
+        dialogue: &[crate::captions::Row],
+    ) {
         match screen {
             Screen::Live => self.live(v, l),
             Screen::Settings => self.settings(l),
             Screen::Placement => self.placement(m, v, l),
-            Screen::Captions => self.captions(v, l),
+            Screen::Captions => self.captions(v, l, dialogue),
             Screen::Microphones => self.microphones(m, v, l),
             Screen::Voice { page } => self.voice(v, l, page),
             Screen::Languages { inbound, page } => self.languages(v, l, inbound, page),
@@ -997,10 +1027,18 @@ impl Layout {
         }
     }
     pub fn build(m: &Menu, v: &View, l: Lang) -> Self {
+        Self::build_with_dialogue(m, v, l, &[])
+    }
+    pub fn build_with_dialogue(
+        m: &Menu,
+        v: &View,
+        l: Lang,
+        dialogue: &[crate::captions::Row],
+    ) -> Self {
         let mut layout = Self::default();
         layout.header(m, v, l);
-        layout.body(m.screen, m, v, l);
-        layout.footer(m.screen, l);
+        layout.body_with_dialogue(m.screen, m, v, l, dialogue);
+        layout.footer(m.screen, l, v);
         layout
     }
 }
@@ -1153,8 +1191,9 @@ mod tests {
     use crate::{config::Config, osc::Action};
     fn view() -> View {
         View {
-            cable: crate::setup::Cable::Ready,
             cfg: Config::default(),
+            past_captions: Default::default(),
+            conversation_cleared_at: None,
             routes: [None, None],
             outputs: vec![],
             running: true,
@@ -1278,7 +1317,7 @@ mod tests {
             "incoming Russian captions must not open a language picker"
         );
         assert!(matches!(
-            menu.press(at(&layout, 324., 375.).unwrap(), &v, false),
+            menu.press(at(&layout, 50., 434.).unwrap(), &v, false),
             Some(Action::MicrophoneMute(true))
         ));
         assert!(matches!(

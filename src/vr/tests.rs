@@ -114,8 +114,9 @@ fn wrist_fades_from_zero_to_full_and_reverses_without_a_jump() {
 
 fn view() -> View {
     View {
-        cable: crate::setup::Cable::Ready,
         cfg: Config::default(),
+        past_captions: Default::default(),
+        conversation_cleared_at: None,
         running: true,
         routes: [None, None],
         outputs: vec![],
@@ -366,6 +367,52 @@ fn dashboard_controls_hit_the_drawn_target_and_dispatch_on_release() {
 }
 
 #[test]
+fn captions_settings_show_conversation_history_in_dashboard_and_wrist_ui() {
+    use panel_ui::Part;
+
+    let mut menu = Menu::default();
+    menu.screen = Screen::Captions;
+    menu.dashboard = Screen::Captions;
+    let v = view();
+    let rows = vec![
+        crate::captions::Row::new(
+            &Caption {
+                source: "Hello there".into(),
+                text: "Привет".into(),
+                ..Default::default()
+            },
+            Lang::Ru,
+            true,
+            false,
+            true,
+        ),
+        crate::captions::Row::new(
+            &Caption {
+                source: "How are you?".into(),
+                text: "Как дела?".into(),
+                ..Default::default()
+            },
+            Lang::Ru,
+            true,
+            false,
+            false,
+        ),
+    ];
+
+    let wrist = wrist::Layout::build_with_dialogue(&menu, &v, Lang::Ru, &rows);
+    assert!(wrist.parts.iter().any(|part| {
+        matches!(part, Part::Transcript(rect, visible, 13)
+            if rect.x == 40 && rect.y == 309 && rect.w == 640 && visible == &rows)
+    }));
+
+    let dashboard = dashboard::layout_with_dialogue(&menu, &v, Lang::Ru, &rows);
+    assert!(dashboard.parts.iter().any(|part| {
+        matches!(part, Part::Transcript(rect, visible, 13)
+            if rect.x == 272 && rect.y == 338 && rect.w == 640 && visible == &rows)
+    }));
+}
+
+#[test]
 fn dashboard_pointer_uses_native_pixels_without_a_vertical_offset() {
     let v = view();
     let layout = dashboard::layout(&Menu::default(), &v, Lang::Ru);
@@ -454,10 +501,11 @@ fn every_panel_label_draws_its_han_characters_with_one_font() {
         let painter = panel_ui::Renderer::pinned(Scripts::of(&cfg, lang));
         let view = View {
             cfg,
+            past_captions: Default::default(),
+            conversation_cleared_at: None,
             running: true,
             routes: [None, None],
             outputs: vec![],
-            cable: crate::setup::Cable::Ready,
             mic_muted: false,
             tts_voices: Vec::new(),
             installing: false,
@@ -539,10 +587,11 @@ fn export_headset_previews() -> Result<()> {
         let text = TextRenderer::pinned(scripts, true);
         let view = View {
             cfg,
+            past_captions: Default::default(),
+            conversation_cleared_at: None,
             running: true,
             routes: [None, None],
             outputs: vec![],
-            cable: crate::setup::Cable::Ready,
             mic_muted: false,
             tts_voices: Vec::new(),
             installing: false,

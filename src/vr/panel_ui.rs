@@ -44,6 +44,7 @@ pub(super) enum Part {
         command: Option<Command>,
     },
     Label(Rect, String, i32, bool, bool, Color32),
+    Transcript(Rect, Vec<crate::captions::Row>, i32),
     Icon(Rect, Icon, Color32),
 }
 #[derive(Debug, PartialEq)]
@@ -71,7 +72,10 @@ impl Layout {
     pub(super) fn append_at(&mut self, other: Self, dx: i32, dy: i32) {
         for mut part in other.parts {
             let rect = match &mut part {
-                Part::Surface { rect, .. } | Part::Label(rect, ..) | Part::Icon(rect, ..) => rect,
+                Part::Surface { rect, .. }
+                | Part::Label(rect, ..)
+                | Part::Transcript(rect, ..)
+                | Part::Icon(rect, ..) => rect,
             };
             rect.x += dx;
             rect.y += dy;
@@ -129,6 +133,14 @@ impl Layout {
     }
     pub(super) fn icon(&mut self, x: i32, y: i32, size: i32, id: Icon, c: Color32) {
         self.parts.push(Part::Icon(r(x, y, size, size), id, c));
+    }
+    pub(super) fn transcript(
+        &mut self,
+        rect: Rect,
+        rows: &[crate::captions::Row],
+        size: i32,
+    ) {
+        self.parts.push(Part::Transcript(rect, rows.to_vec(), size));
     }
     pub(super) fn toggle(&mut self, x: i32, y: i32, on: bool, accent: Color32) {
         self.fill(r(x, y, 54, 30), 15, if on { accent } else { NAV });

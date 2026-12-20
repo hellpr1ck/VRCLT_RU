@@ -8,6 +8,11 @@ use eframe::egui::{
     text::{Fonts, LayoutJob},
 };
 use parking_lot::Mutex;
+use std::{
+    collections::VecDeque,
+    sync::Arc,
+    time::Instant,
+};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Row {
@@ -91,6 +96,50 @@ impl Row {
             job.append(&self.body, 0., self.body_format(size, scripts));
         }
     }
+}
+
+/// Build the same ordered conversation history shown by the desktop monitor.
+/// Includes both translation directions, partial rows, and captions retained
+/// when an audio route was restarted.
+pub fn conversation(
+    routes: &[Option<Arc<Lane>>; 2],
+    past_captions: &[VecDeque<(Instant, Caption)>; 2],
+    cleared_at: Option<Instant>,
+    lang: Lang,
+    show_source: bool,
+) -> Vec<(Instant, Row)> {
+    let mut lines = Vec::new();
+    for (i, route) in routes.iter().enumerate() {
+        let mut remaining = 20;
+        let mut append = |at, caption: &Caption, partial| {
+            if cleared_at.is_some_and(|cutoff| at <= cutoff) {
+                return;
+            }
+            lines.push((
+                at,
+                Row::new(caption, lang, show_source, partial, i == 0),
+            ));
+        };
+        if let Some(route) = route {
+            let transcript = route.captions.lock();
+            for entry in transcript.history.iter().rev().take(20) {
+                append(entry.started, &entry.caption, false);
+                remaining -= 1;
+            }
+            for pending in &transcript.pending {
+                if !pending.displayed.text.is_empty()
+                    || !pending.displayed.source.is_empty()
+                {
+                    append(pending.started, &pending.displayed, true);
+                }
+            }
+        }
+        for (at, caption) in past_captions[i].iter().rev().take(remaining) {
+            append(*at, caption, false);
+        }
+    }
+    lines.sort_by_key(|line| line.0);
+    lines
 }
 
 pub fn recent(lane: &Lane, lang: Lang, count: usize, seconds: f64, source: bool) -> Vec<Row> {
