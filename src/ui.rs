@@ -340,10 +340,6 @@ impl Studio {
             Cable::Unknown
         }
     }
-    fn choose_text_mode(&mut self, text: bool, ctx: &Context) {
-        // Text/voice choice is not gated by any particular virtual audio driver.
-        self.change_lane(0, "/outbound/text_only", text.into(), ctx);
-    }
     fn setup_page(&mut self, n: usize) {
         if self.page == Page::Live {
             self.flush_volume();
@@ -767,6 +763,63 @@ impl Studio {
             route.lane.set_microphone_muted(muted);
         }
         self.update_vr();
+    }
+    fn microphone_mute_button(&mut self, ui: &mut Ui) {
+        let muted = self.mic_muted;
+        let tooltip = if muted {
+            self.lang.t("Включить микрофон", "Unmute microphone", "マイクをオン", "打开麦克风")
+        } else {
+            self.lang.t("Выключить микрофон", "Mute microphone", "マイクをミュート", "静音麦克风")
+        };
+        let (rect, response) = ui.allocate_exact_size(vec2(34., 30.), Sense::click());
+        let background = if muted { SOFT } else { PAPER };
+        let border = if muted { ALERT } else { LINE };
+        let icon = if muted { ALERT } else { SKY };
+        let painter = ui.painter();
+        painter.rect_filled(rect, 7., background);
+        painter.rect_stroke(
+            rect,
+            7.,
+            Stroke::new(1., border),
+            StrokeKind::Outside,
+        );
+
+        let center = rect.center();
+        painter.rect_filled(
+            Rect::from_center_size(pos2(center.x, center.y - 3.), vec2(7., 13.)),
+            3.5,
+            icon,
+        );
+        let arc = [
+            pos2(center.x - 8., center.y - 1.),
+            pos2(center.x - 7., center.y + 3.),
+            pos2(center.x - 4., center.y + 6.),
+            pos2(center.x, center.y + 7.),
+            pos2(center.x + 4., center.y + 6.),
+            pos2(center.x + 7., center.y + 3.),
+            pos2(center.x + 8., center.y - 1.),
+        ];
+        for segment in arc.windows(2) {
+            painter.line_segment([segment[0], segment[1]], Stroke::new(1.8, icon));
+        }
+        painter.line_segment(
+            [pos2(center.x, center.y + 7.), pos2(center.x, center.y + 10.)],
+            Stroke::new(1.8, icon),
+        );
+        painter.line_segment(
+            [pos2(center.x - 4., center.y + 10.), pos2(center.x + 4., center.y + 10.)],
+            Stroke::new(1.8, icon),
+        );
+        if muted {
+            painter.line_segment(
+                [pos2(center.x - 10., center.y - 10.), pos2(center.x + 10., center.y + 10.)],
+                Stroke::new(2.2, ALERT),
+            );
+        }
+
+        if response.on_hover_text(tooltip).clicked() {
+            self.set_microphone_muted(!muted);
+        }
     }
     fn set_system_setting(&mut self, path: &'static str, value: serde_json::Value, ctx: &Context) {
         let mut cfg = self.cfg.clone();
@@ -2287,19 +2340,6 @@ impl Studio {
             if mic != self.cfg.s("/outbound/mic_device") {
                 self.change_lane(0, "/outbound/mic_device", mic.into(), ctx);
             }
-            ui.horizontal(|ui| {
-                let label = if self.mic_muted {
-                    l.t("Включить микрофон", "Unmute microphone", "", "")
-                } else {
-                    l.t("Выключить микрофон", "Mute microphone", "", "")
-                };
-                if ui.button(label).clicked() {
-                    self.set_microphone_muted(!self.mic_muted);
-                }
-                if self.mic_muted {
-                    ui.colored_label(ALERT, l.t("Микрофон отключён", "Microphone muted", "", ""));
-                }
-            });
         }
         let p = Config::target_path(inbound);
         let mut current = self.cfg.s(p).to_owned();
@@ -2343,15 +2383,20 @@ impl Studio {
         });
         if !inbound {
             let mut voice_output = self.cfg.b("/outbound/voice_output");
-            if ui
-                .checkbox(
-                    &mut voice_output,
-                    l.t("번역 음성 출력", "Play translated voice", "翻訳音声を再生", "播放翻译语音"),
-                )
-                .changed()
-            {
-                self.change_lane(0, "/outbound/voice_output", voice_output.into(), ctx);
-            }
+            ui.horizontal(|ui| {
+                if ui
+                    .checkbox(
+                        &mut voice_output,
+                        l.t("번역 음성 출력", "Play translated voice", "翻訳音声を再生", "播放翻译语音"),
+                    )
+                    .changed()
+                {
+                    self.change_lane(0, "/outbound/voice_output", voice_output.into(), ctx);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    self.microphone_mute_button(ui);
+                });
+            });
             if self.cfg.b("/outbound/text_only") {
                 self.change_lane(0, "/outbound/text_only", false.into(), ctx);
             }
@@ -2679,14 +2724,6 @@ impl eframe::App for Studio {
                     self.flush_volume();
                 }
                 Action::VoiceMonitor(name) => self.change_monitor(name),
-                Action::TextOnly(on) => {
-                    if self.cfg.s("/app/mode") == "vrchat" {
-                        self.choose_text_mode(on, ctx);
-                        self.draft.data["outbound"]["text_only"] =
-                            self.cfg.data["outbound"]["text_only"].clone();
-                    }
-                }
-
                 Action::SpeechFilter(inbound) => self.toggle_filter_option(inbound),
                 Action::MicrophoneMute(muted) => self.set_microphone_muted(muted),
                 Action::SystemSetting { path, value } => {
