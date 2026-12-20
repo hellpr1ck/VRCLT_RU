@@ -44,6 +44,7 @@ pub struct Studio {
     running: bool,
     mic_muted: bool,
     vr_system_redirect: Option<usize>,
+    vr_system_error: String,
     pending_volume: Option<(i32, Instant)>,
     rt: Runtime,
     routes: [Option<Route>; 2],
@@ -275,6 +276,7 @@ impl Studio {
             running: false,
             mic_muted: false,
             vr_system_redirect: None,
+            vr_system_error: String::new(),
             pending_volume: None,
             rt,
             routes: [None, None],
@@ -602,12 +604,14 @@ impl Studio {
     }
     fn start(&mut self, ctx: &Context) {
         self.vr_system_redirect = None;
+        self.vr_system_error.clear();
         self.update_vr();
         if let Err((n, e)) = Self::validate(&self.cfg, self.lang, self.cable()) {
             self.start_vr(ctx);
             self.setup_page(n);
             self.error = e.clone();
             if n == 1 {
+                self.vr_system_error = e.chars().take(120).collect();
                 self.vr_system_redirect = Some(
                     crate::vr::settings_page_for_issue(&e, &self.cfg),
                 );
@@ -677,6 +681,7 @@ impl Studio {
             install_name: self.install_name.clone(),
             install_status,
             system_redirect: self.vr_system_redirect,
+            system_error: self.vr_system_error.clone(),
         }
     }
     fn route(&mut self, i: usize, ctx: &Context) {
@@ -734,6 +739,7 @@ impl Studio {
             *v = value.clone();
         }
         if self.save(cfg) {
+            self.vr_system_error.clear();
             if self.page != Page::Live {
                 if let Some(draft) = self.draft.data.pointer_mut(path) {
                     *draft = self.cfg.data.pointer(path).unwrap().clone();
@@ -772,6 +778,7 @@ impl Studio {
         }
         *current = value;
         if self.save(cfg) {
+            self.vr_system_error.clear();
             if self.page != Page::Live {
                 for key in [
                     path,
@@ -801,6 +808,7 @@ impl Studio {
         *cfg.data.pointer_mut(voice_path).unwrap() = voice.into();
         *cfg.data.pointer_mut(language_path).unwrap() = language.into();
         if self.save(cfg) {
+            self.vr_system_error.clear();
             if self.page != Page::Live {
                 for key in [voice_path, language_path] {
                     *self.draft.data.pointer_mut(key).unwrap() =
