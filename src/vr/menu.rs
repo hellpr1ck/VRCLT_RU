@@ -7,7 +7,6 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     Open(Screen),
-    TextOnly(bool),
     Volume(i32),
     Monitor(String),
     Session,
@@ -87,13 +86,11 @@ impl Menu {
                     }
                 }
             }
-            Command::TextOnly(false) if view.cable != crate::setup::Cable::Ready => {
-                return self.press(Command::Open(Screen::Voice { page: 0 }), view, dashboard);
-            }
-            Command::TextOnly(on) => return Some(Action::TextOnly(on)),
             Command::Volume(step) => return Some(Action::VoiceVolume(step)),
             Command::Monitor(name) => return Some(Action::VoiceMonitor(name)),
-            Command::Session => return Some(Action::StartSession),
+            Command::Session => {
+                return Some(if view.running { Action::StopSession } else { Action::StartSession });
+            }
             Command::Interface(code) => return Some(Action::Interface(code)),
             Command::SpeechFilter(inbound) => return Some(Action::SpeechFilter(inbound)),
             Command::MuteMicrophone => return Some(Action::MicrophoneMute(!view.mic_muted)),
@@ -203,14 +200,13 @@ impl Menu {
 mod tests {
     use super::*;
     #[test]
-    fn unavailable_voice_mode_opens_help_inside_each_overlay() {
-        use crate::setup::Cable;
+    fn session_command_starts_when_stopped_and_stops_when_running() {
         let mut view = View {
             cfg: Default::default(),
             outputs: vec![],
             routes: [None, None],
-            running: true,
-            cable: Cable::Missing,
+            running: false,
+            cable: crate::setup::Cable::Ready,
             mic_muted: false,
             tts_voices: Vec::new(),
             installing: false,
@@ -220,32 +216,14 @@ mod tests {
             system_error: String::new(),
         };
         let mut menu = Menu::default();
-        for state in [Cable::Missing, Cable::Inactive, Cable::Unknown] {
-            view.cable = state;
-            for dashboard in [false, true] {
-                menu.press(Command::Open(Screen::Live), &view, dashboard);
-                assert!(
-                    menu.press(Command::TextOnly(false), &view, dashboard)
-                        .is_none()
-                );
-                assert_eq!(
-                    if dashboard {
-                        menu.dashboard
-                    } else {
-                        menu.screen
-                    },
-                    Screen::Voice { page: 0 }
-                );
-                assert!(matches!(
-                    menu.press(Command::TextOnly(true), &view, dashboard),
-                    Some(Action::TextOnly(true))
-                ));
-            }
-        }
-        view.cable = Cable::Ready;
         assert!(matches!(
-            menu.press(Command::TextOnly(false), &view, false),
-            Some(Action::TextOnly(false))
+            menu.press(Command::Session, &view, false),
+            Some(Action::StartSession)
+        ));
+        view.running = true;
+        assert!(matches!(
+            menu.press(Command::Session, &view, false),
+            Some(Action::StopSession)
         ));
     }
     #[test]
