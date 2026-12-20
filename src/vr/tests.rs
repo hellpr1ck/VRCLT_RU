@@ -121,6 +121,9 @@ fn view() -> View {
         outputs: vec![],
         mic_muted: false,
         tts_voices: Vec::new(),
+        installing: false,
+        install_name: String::new(),
+        install_status: String::new(),
     }
 }
 fn approx(a: [f32; 3], b: [f32; 3]) {
