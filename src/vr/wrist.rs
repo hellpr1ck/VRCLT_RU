@@ -1153,8 +1153,9 @@ mod tests {
     use crate::{config::Config, osc::Action};
     fn view() -> View {
         View {
-            cable: crate::setup::Cable::Ready,
             cfg: Config::default(),
+            past_captions: Default::default(),
+            conversation_cleared_at: None,
             routes: [None, None],
             outputs: vec![],
             running: true,
