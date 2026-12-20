@@ -8,7 +8,7 @@ use super::{
 use crate::{
     config::Config,
     labels::{Lang, engine_name, lang_name},
-    theme::{CANVAS, INK, LINE, MINT, MUTE, PAPER, SKY, SOFT, TEXT},
+    theme::{ALERT, CANVAS, INK, LINE, MINT, MUTE, PAPER, SKY, SOFT, TEXT},
 };
 
 pub const WIDTH: i32 = 960;
@@ -123,6 +123,8 @@ pub fn layout(menu: &Menu, v: &View, l: Lang) -> Layout {
                 (screen, dest),
                 (Screen::Voice { .. }, Screen::Voice { .. })
                     | (Screen::Languages { .. }, Screen::Live)
+                    | (Screen::System { .. }, Screen::System { .. })
+                    | (Screen::Voices { .. }, Screen::System { .. })
             );
         ui.surface(
             r(14, top, 198, 40),
@@ -240,7 +242,7 @@ fn live(ui: &mut Layout, v: &View, l: Lang) {
     ] {
         let inbound = i == 1;
         let on = c.b(Config::switch_path(inbound));
-        let code = c.s(Config::target_path(inbound));
+        let code = if inbound { "ru" } else { c.s(Config::target_path(inbound)) };
         let page = available(v, inbound)
             .iter()
             .position(|s| *s == code)
