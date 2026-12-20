@@ -2638,6 +2638,7 @@ impl eframe::App for Studio {
                 }
                 Action::InstallWhisper(backend) => {
                     self.begin_whisper_install(crate::audio::local_whisper::Backend::from_setting(&backend));
+                    self.update_vr();
                 }
                 Action::StartSession => {
                     if Self::validate(&self.cfg, self.lang, self.cable()).is_err() {
