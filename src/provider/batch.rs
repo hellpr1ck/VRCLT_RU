@@ -314,20 +314,31 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
                 "Запуск Argos..."
             },
         );
-        match tokio::task::spawn_blocking(shared_argos_worker).await {
-            Ok(Ok(worker)) => {
+        match tokio::time::timeout(
+            Duration::from_secs(60),
+            tokio::task::spawn_blocking(shared_argos_worker),
+        )
+        .await
+        {
+            Ok(Ok(Ok(worker))) => {
                 *local_argos.lock() = Some(worker);
                 *lane.provider_status.lock() = String::new();
             }
-            Ok(Err(error)) => {
+            Ok(Ok(Err(error))) => {
                 *lane.provider_status.lock() = String::new();
                 *lane.issue.lock() = format!("Argos: {error:#}");
                 lane.phase(Phase::Stopped);
                 return;
             }
-            Err(error) => {
+            Ok(Err(error)) => {
                 *lane.provider_status.lock() = String::new();
                 *lane.issue.lock() = format!("Argos: {error}");
+                lane.phase(Phase::Stopped);
+                return;
+            }
+            Err(_) => {
+                *lane.provider_status.lock() = String::new();
+                *lane.issue.lock() = "Запуск Argos превысил лимит ожидания 60 секунд.".into();
                 lane.phase(Phase::Stopped);
                 return;
             }
@@ -581,15 +592,20 @@ async fn process_utterance(
         lane,
         if cfg.s("/ui/lang") == "en" { "Translating the recognized phrase..." } else { "Перевод распознанной фразы..." },
     );
-    let translated = translate(
-        client,
-        cfg,
-        lane,
-        &original,
-        &source_language,
-        target_language,
-        local_argos,
-    ).await?;
+    let translated = tokio::time::timeout(
+        Duration::from_secs(45),
+        translate(
+            client,
+            cfg,
+            lane,
+            &original,
+            &source_language,
+            target_language,
+            local_argos,
+        ),
+    )
+    .await
+    .context("Обработка перевода превысила общий лимит ожидания 45 секунд")??;
     if lane.microphone_muted() {
         return Ok(());
     }
@@ -620,9 +636,15 @@ async fn process_utterance(
                 target_language,
             ).await?,
             "kokoro" | "piper" => {
-                local_tts.as_ref()
-                    .context("Локальный TTS не был загружен при запуске сессии")?
-                    .synthesize(translated.trim()).await?
+                tokio::time::timeout(
+                    Duration::from_secs(25),
+                    local_tts
+                        .as_ref()
+                        .context("Локальный TTS не был загружен при запуске сессии")?
+                        .synthesize(translated.trim()),
+                )
+                .await
+                .context("Локальная озвучка превысила лимит ожидания 25 секунд")??
             }
             other => bail!("Неизвестный движок озвучки: {other}"),
         };
@@ -767,7 +789,12 @@ async fn translate_local_argos_fallback(
     source: &str,
     target: &str,
 ) -> Result<String> {
-    let worker = session_argos_worker(session).await?;
+    let worker = tokio::time::timeout(
+        Duration::from_secs(20),
+        session_argos_worker(session),
+    )
+    .await
+    .context("Запуск резервного Argos превысил лимит ожидания 20 секунд")??;
     // "auto" is only used for incoming cloud-detected speech. The local backup
     // uses the configured default source language (English) for Argos RU/EN pairs.
     let local_source = if source.trim().eq_ignore_ascii_case("auto") {
@@ -775,7 +802,12 @@ async fn translate_local_argos_fallback(
     } else {
         source
     };
-    translate_argos(Some(worker), text, local_source, target).await
+    tokio::time::timeout(
+        Duration::from_secs(15),
+        translate_argos(Some(worker), text, local_source, target),
+    )
+    .await
+    .context("Перевод резервным Argos превысил лимит ожидания 15 секунд")?
 }
 
 async fn translate_libretranslate(
