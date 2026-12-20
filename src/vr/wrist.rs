@@ -868,6 +868,9 @@ mod tests {
             running: true,
             mic_muted: false,
             tts_voices: Vec::new(),
+            installing: false,
+            install_name: String::new(),
+            install_status: String::new(),
         }
     }
     #[test]
