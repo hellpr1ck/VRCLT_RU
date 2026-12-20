@@ -256,6 +256,9 @@ mod tests {
             outputs: vec![],
             mic_muted: false,
             tts_voices: Vec::new(),
+            installing: false,
+            install_name: String::new(),
+            install_status: String::new(),
         };
         let mut menu = Menu {
             screen: Screen::Microphones,
