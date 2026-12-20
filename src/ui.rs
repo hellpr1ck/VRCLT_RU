@@ -667,7 +667,7 @@ impl Studio {
             if *v == value {
                 return;
             }
-            *v = value;
+            *v = value.clone();
         }
         if path == "/outbound/target_language"
             && let Some(language) = value.as_str()
