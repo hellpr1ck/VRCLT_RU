@@ -1003,7 +1003,7 @@ impl Layout {
 }
 
 
-pub(super) fn settings_page_for_issue(issue: &str, cfg: &Config) -> usize {
+pub(crate) fn settings_page_for_issue(issue: &str, cfg: &Config) -> usize {
     let issue = issue.to_ascii_lowercase();
     if issue.contains("whisper") {
         0
