@@ -300,6 +300,37 @@ impl Layout {
                             Command::SystemSetting { path: "/stt/whisper_backend", value });
                         self.center(r(x + 8, 313, 312, 58), label, 24, true, if selected { TEXT } else { MUTE });
                     }
+                    if v.installing && v.install_name.starts_with("Whisper") {
+                        self.label(
+                            r(27, 375, 660, 28),
+                            &v.install_status,
+                            18,
+                            false,
+                            MINT,
+                        );
+                    } else if !v.install_status.is_empty() && v.install_name.is_empty() {
+                        self.label(
+                            r(27, 374, 660, 31),
+                            &v.install_status,
+                            16,
+                            false,
+                            ALERT,
+                        );
+                    } else if !installed {
+                        self.button(
+                            r(24, 410, 672, 44),
+                            SOFT,
+                            Some(SKY),
+                            Command::InstallWhisper(backend.to_owned()),
+                        );
+                        self.center(
+                            r(32, 410, 656, 44),
+                            l.t("Установить Whisper", "Install Whisper", "", ""),
+                            23,
+                            true,
+                            TEXT,
+                        );
+                    }
                 } else {
                     self.label(r(27, 286, 660, 58),
                         l.t("Ключ Voice Kit настраивается в настольных настройках.", "Set the Voice Kit API key in desktop settings.", "", ""),
