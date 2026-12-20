@@ -97,10 +97,6 @@ pub(super) fn title(screen: Screen, l: Lang) -> &'static str {
     }
 }
 
-pub fn layout(menu: &Menu, v: &View, l: Lang) -> Layout {
-    layout_with_dialogue(menu, v, l, &[])
-}
-
 pub fn layout_with_dialogue(
     menu: &Menu,
     v: &View,
