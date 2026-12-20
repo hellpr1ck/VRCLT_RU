@@ -138,7 +138,7 @@ pub fn layout(menu: &Menu, v: &View, l: Lang) -> Layout {
         }
         ui.icon(30, top + 12, 24, icon, if selected { SKY } else { MUTE });
         ui.label(
-            r(67, top, 136, 45),
+            r(67, top, 136, 40),
             title(dest, l),
             24,
             selected,
