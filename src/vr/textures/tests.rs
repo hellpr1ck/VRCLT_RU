@@ -49,6 +49,7 @@ fn steamvr_repeated_wrist_and_caption_frames() -> Result<()> {
         install_name: String::new(),
         install_status: String::new(),
         system_redirect: None,
+        system_error: String::new(),
     };
     let layout = wrist::Layout::build(&Menu::default(), &view, Lang::Ru);
     let painter = Renderer::default();
