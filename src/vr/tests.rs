@@ -367,6 +367,52 @@ fn dashboard_controls_hit_the_drawn_target_and_dispatch_on_release() {
 }
 
 #[test]
+fn captions_settings_show_conversation_history_in_dashboard_and_wrist_ui() {
+    use panel_ui::Part;
+
+    let mut menu = Menu::default();
+    menu.screen = Screen::Captions;
+    menu.dashboard = Screen::Captions;
+    let v = view();
+    let rows = vec![
+        crate::captions::Row::new(
+            &Caption {
+                source: "Hello there".into(),
+                text: "Привет".into(),
+                ..Default::default()
+            },
+            Lang::Ru,
+            true,
+            false,
+            true,
+        ),
+        crate::captions::Row::new(
+            &Caption {
+                source: "How are you?".into(),
+                text: "Как дела?".into(),
+                ..Default::default()
+            },
+            Lang::Ru,
+            true,
+            false,
+            false,
+        ),
+    ];
+
+    let wrist = wrist::Layout::build_with_dialogue(&menu, &v, Lang::Ru, &rows);
+    assert!(wrist.parts.iter().any(|part| {
+        matches!(part, Part::Transcript(rect, visible, 13)
+            if rect.x == 40 && rect.y == 335 && rect.w == 640 && visible == &rows)
+    }));
+
+    let dashboard = dashboard::layout_with_dialogue(&menu, &v, Lang::Ru, &rows);
+    assert!(dashboard.parts.iter().any(|part| {
+        matches!(part, Part::Transcript(rect, visible, 13)
+            if rect.x == 272 && rect.y == 364 && rect.w == 640 && visible == &rows)
+    }));
+}
+
+#[test]
 fn dashboard_pointer_uses_native_pixels_without_a_vertical_offset() {
     let v = view();
     let layout = dashboard::layout(&Menu::default(), &v, Lang::Ru);
