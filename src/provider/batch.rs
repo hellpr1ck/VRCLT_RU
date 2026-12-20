@@ -448,7 +448,20 @@ async fn process_utterance(
     local_whisper: Option<Arc<crate::audio::local_whisper::LocalWhisper>>,
     local_tts: Option<Arc<crate::audio::local_tts::LocalTts>>,
 ) -> Result<()> {
+    if lane.microphone_muted() {
+        return Ok(());
+    }
     let stt_provider = cfg.s("/stt/provider");
+    set_lane_status(
+        lane,
+        if stt_provider == "whisper" {
+            if cfg.s("/ui/lang") == "en" { "Recognizing with local Whisper..." } else { "Распознавание Whisper..." }
+        } else if cfg.s("/ui/lang") == "en" {
+            "Sending audio to Voice Kit..."
+        } else {
+            "Распознавание Voice Kit..."
+        },
+    );
     let whisper_result = if stt_provider == "whisper" {
         let whisper = local_whisper.context("Локальная модель Whisper не загружена")?;
         let result = whisper.transcribe(pcm16_wav(pcm, SAMPLE_RATE)).await?;
@@ -484,6 +497,7 @@ async fn process_utterance(
             let online = async {
                 let response = client
                     .post(format!("{VOICE_KIT}/v1/transcribe/sync"))
+                    .timeout(Duration::from_secs(22))
                     .header("X-Api-Key", voicekit_key)
                     .multipart(form)
                     .send()
@@ -531,6 +545,9 @@ async fn process_utterance(
         }
     };
 
+    if lane.microphone_muted() {
+        return Ok(());
+    }
     if original.is_empty() {
         return Ok(());
     }
@@ -551,6 +568,10 @@ async fn process_utterance(
         return Ok(());
     }
 
+    set_lane_status(
+        lane,
+        if cfg.s("/ui/lang") == "en" { "Translating the recognized phrase..." } else { "Перевод распознанной фразы..." },
+    );
     let translated = translate(
         client,
         cfg,
@@ -560,6 +581,9 @@ async fn process_utterance(
         target_language,
         local_argos,
     ).await?;
+    if lane.microphone_muted() {
+        return Ok(());
+    }
     ensure!(!translated.trim().is_empty(), "Сервис перевода вернул пустой результат");
     ensure!(
         normalized_text(&original) != normalized_text(translated.trim()),
@@ -569,7 +593,15 @@ async fn process_utterance(
     lane.language_fragment(true, &original, "", &source_language);
     lane.language_fragment(false, translated.trim(), "", &source_language);
 
-    if speak {
+    if speak && !lane.microphone_muted() {
+        set_lane_status(
+            lane,
+            match cfg.s("/tts/provider") {
+                "kokoro" => if cfg.s("/ui/lang") == "en" { "Synthesizing with Kokoro..." } else { "Озвучивание через Kokoro..." },
+                "piper" => if cfg.s("/ui/lang") == "en" { "Synthesizing with Piper..." } else { "Озвучивание через Piper..." },
+                _ => if cfg.s("/ui/lang") == "en" { "Requesting Voice Kit speech..." } else { "Запрос озвучки Voice Kit..." },
+            },
+        );
         let audio = match cfg.s("/tts/provider") {
             "voicekit" => synthesize_voicekit(
                 client,
@@ -585,7 +617,7 @@ async fn process_utterance(
             }
             other => bail!("Неизвестный движок озвучки: {other}"),
         };
-        if !audio.is_empty() {
+        if !audio.is_empty() && !lane.microphone_muted() {
             lane.play(&audio);
         }
     }
@@ -749,7 +781,7 @@ async fn translate_libretranslate(
     if from == to { return Ok(text.to_owned()); }
     let response = client
         .post(LIBRETRANSLATE)
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(12))
         .json(&json!({"q": text, "source": from, "target": to, "format": "text"}))
         .send()
         .await
@@ -859,6 +891,7 @@ async fn translate_mymemory(
     for piece in pieces {
         let response = client
             .get(MYMEMORY)
+            .timeout(Duration::from_secs(12))
             .query(&[("q", piece.as_str()), ("langpair", langpair.as_str())])
             .send()
             .await
@@ -897,6 +930,7 @@ async fn synthesize_voicekit(
     let voice = if voice.is_empty() { "preset_anna" } else { voice };
     let response = client
         .post(format!("{VOICE_KIT}/v1/synthesize"))
+        .timeout(Duration::from_secs(25))
         .header("X-Api-Key", key)
         .json(&json!({
             "text": text.chars().take(5000).collect::<String>(),
