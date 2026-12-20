@@ -435,6 +435,7 @@ fn render(
         let mut last_wrist_alpha = 0.;
         let mut attached = None;
         let mut previous_view: Option<Arc<View>> = None;
+        let mut last_lane_status: Option<Vec<(crate::runtime::Phase, String, String, String)>> = None;
         let mut health = Instant::now();
         let hz = sys.GetFloatTrackedDeviceProperty.unwrap()(
             0,
@@ -471,6 +472,23 @@ fn render(
             );
             if last_filter_status != Some(filter_status) {
                 last_filter_status = Some(filter_status);
+                menu.dirty = true;
+            }
+            let lane_status = view
+                .routes
+                .iter()
+                .flatten()
+                .map(|lane| {
+                    (
+                        *lane.phase.lock(),
+                        lane.issue.lock().clone(),
+                        lane.provider_status.lock().clone(),
+                        lane.audio_issue.lock().clone(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            if last_lane_status.as_ref() != Some(&lane_status) {
+                last_lane_status = Some(lane_status);
                 menu.dirty = true;
             }
             let view_changed = !previous_view
