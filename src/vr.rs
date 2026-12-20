@@ -46,6 +46,8 @@ pub struct View {
     pub installing: bool,
     pub install_name: String,
     pub install_status: String,
+    /// One-shot navigation request created by desktop validation before a route can start.
+    pub system_redirect: Option<usize>,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum DisplayChange {
@@ -436,6 +438,7 @@ fn render(
         let mut attached = None;
         let mut previous_view: Option<Arc<View>> = None;
         let mut last_lane_status: Option<Vec<(crate::runtime::Phase, String, String, String)>> = None;
+        let mut last_system_redirect: Option<Option<usize>> = None;
         let mut health = Instant::now();
         let hz = sys.GetFloatTrackedDeviceProperty.unwrap()(
             0,
@@ -473,6 +476,15 @@ fn render(
             if last_filter_status != Some(filter_status) {
                 last_filter_status = Some(filter_status);
                 menu.dirty = true;
+            }
+            if last_system_redirect != Some(view.system_redirect) {
+                last_system_redirect = Some(view.system_redirect);
+                if let Some(page) = view.system_redirect {
+                    menu.screen = Screen::System { page };
+                    menu.dashboard = Screen::System { page };
+                    menu.edit = None;
+                    menu.dirty = true;
+                }
             }
             let lane_status = view
                 .routes
