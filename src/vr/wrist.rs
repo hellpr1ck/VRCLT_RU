@@ -384,6 +384,10 @@ impl Layout {
                 }
             }
         }
+        let (status, error_page) = live_status(v, l);
+        if error_page.is_some() {
+            self.label(r(27, 456, 660, 22), &status, 14, false, ALERT);
+        }
     }
     fn voices(&mut self, v: &View, l: Lang, page: usize) {
         let last = v.tts_voices.len().saturating_sub(1) / 5;
