@@ -1005,9 +1005,6 @@ impl Layout {
             self.label(r(74, y + 1, 604, 40), name, 26, selected, TEXT);
         }
     }
-    pub(super) fn body(&mut self, screen: Screen, m: &Menu, v: &View, l: Lang) {
-        self.body_with_dialogue(screen, m, v, l, &[]);
-    }
     pub(super) fn body_with_dialogue(
         &mut self,
         screen: Screen,
