@@ -419,7 +419,7 @@ impl Layout {
     }
     fn voice(&mut self, v: &View, l: Lang, page: usize) {
         let volume = v.cfg.voice_volume();
-        if v.cfg.b("/outbound/text_only") {
+        if v.cfg.s("/app/mode") != "vrchat" && v.cfg.b("/outbound/text_only") {
             self.label(r(27, 88, 355, 36), l.voice_volume(), 30, true, TEXT);
             self.label(
                 r(27, 124, 370, 28),
