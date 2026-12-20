@@ -439,6 +439,7 @@ fn render(
         let mut attached = None;
         let mut previous_view: Option<Arc<View>> = None;
         let mut last_lane_status: Option<Vec<(crate::runtime::Phase, String, String, String)>> = None;
+        let mut last_startup_issue: Option<String> = None;
         let mut last_system_redirect: Option<Option<usize>> = None;
         let mut health = Instant::now();
         let hz = sys.GetFloatTrackedDeviceProperty.unwrap()(
@@ -481,6 +482,21 @@ fn render(
             if last_system_redirect != Some(view.system_redirect) {
                 last_system_redirect = Some(view.system_redirect);
                 if let Some(page) = view.system_redirect {
+                    menu.screen = wrist::Screen::System { page };
+                    menu.dashboard = wrist::Screen::System { page };
+                    menu.edit = None;
+                    menu.dirty = true;
+                }
+            }
+            let startup_issue = view.routes.iter().flatten().find_map(|lane| {
+                let issue = lane.issue.lock().clone();
+                (*lane.phase.lock() == crate::runtime::Phase::Stopped && !issue.is_empty())
+                    .then_some(issue)
+            });
+            if startup_issue != last_startup_issue {
+                last_startup_issue = startup_issue.clone();
+                if let Some(issue) = startup_issue {
+                    let page = wrist::settings_page_for_issue(&issue, c);
                     menu.screen = wrist::Screen::System { page };
                     menu.dashboard = wrist::Screen::System { page };
                     menu.edit = None;
