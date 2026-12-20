@@ -49,6 +49,7 @@ pub struct View {
     pub install_status: String,
     /// One-shot navigation request created by desktop validation before a route can start.
     pub system_redirect: Option<usize>,
+    pub system_error: String,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum DisplayChange {
