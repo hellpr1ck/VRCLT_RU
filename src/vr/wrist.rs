@@ -293,7 +293,15 @@ impl Layout {
             1 => l.t("Сервис перевода", "Translation service", "", ""),
             _ => l.t("Движок озвучки", "Speech engine", "", ""),
         };
-        if route_error.is_some() {
+        if !v.system_error.is_empty() {
+            self.label(
+                r(27, 151, 660, 36),
+                &v.system_error,
+                16,
+                false,
+                ALERT,
+            );
+        } else if route_error.is_some() {
             self.label(r(27, 151, 660, 36), &route_status, 17, false, ALERT);
         } else {
             self.label(r(27, 151, 660, 36), heading, 25, true, TEXT);
