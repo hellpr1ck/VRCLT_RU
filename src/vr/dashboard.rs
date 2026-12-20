@@ -91,6 +91,8 @@ pub(super) fn title(screen: Screen, l: Lang) -> &'static str {
             "对方字幕语言",
         ),
         Screen::Settings => l.t("설정", "Settings", "設定", "设置"),
+        Screen::System { .. } => l.t("Система", "System", "", ""),
+        Screen::Voices { .. } => l.t("Скачанные голоса", "Installed voices", "", ""),
         Screen::Voice { .. } => l.voice_output(),
     }
 }
@@ -110,11 +112,12 @@ pub fn layout(menu: &Menu, v: &View, l: Lang) -> Layout {
         (Screen::Placement, Icon::Placement),
         (Screen::Interface, Icon::Globe),
         (Screen::Voice { page: 0 }, Icon::Voice),
+        (Screen::System { page: 0 }, Icon::Settings),
     ]
     .into_iter()
     .enumerate()
     {
-        let top = 101 + i as i32 * 49;
+        let top = 99 + i as i32 * 42;
         let selected = screen == dest
             || matches!(
                 (screen, dest),
@@ -122,14 +125,14 @@ pub fn layout(menu: &Menu, v: &View, l: Lang) -> Layout {
                     | (Screen::Languages { .. }, Screen::Live)
             );
         ui.surface(
-            r(14, top, 198, 45),
+            r(14, top, 198, 40),
             10,
             if selected { SOFT } else { INK },
             None,
             Some(Command::Open(dest)),
         );
         if selected {
-            ui.fill(r(14, top + 12, 4, 25), 2, SKY);
+            ui.fill(r(14, top + 9, 4, 22), 2, SKY);
         }
         ui.icon(30, top + 12, 24, icon, if selected { SKY } else { MUTE });
         ui.label(
@@ -248,21 +251,28 @@ fn live(ui: &mut Layout, v: &View, l: Lang) {
         ui.icon(x + 17, 139, 29, icon, accent);
         ui.label(r(x + 56, 122, 189, 62), name, 30, true, TEXT);
         ui.toggle(x + 254, 139, on, accent);
-        ui.button(
-            r(x + 14, 193, 300, 101),
-            INK,
-            Some(LINE),
-            Command::Open(Screen::Languages { inbound, page }),
-        );
+        if inbound {
+            ui.surface(r(x + 14, 193, 300, 101), 10, INK, Some(LINE), None);
+        } else {
+            ui.button(
+                r(x + 14, 193, 300, 101),
+                INK,
+                Some(LINE),
+                Command::Open(Screen::Languages { inbound, page }),
+            );
+        }
         ui.label(
             r(x + 31, 200, 246, 31),
-            l.t("번역할 언어", "Translate into", "翻訳先", "目标语言"),
+            if inbound { l.t("Язык субтитров", "Caption language", "", "") }
+            else { l.t("Язык перевода", "Translate into", "", "") },
             21,
             false,
             MUTE,
         );
         ui.label(r(x + 31, 228, 229, 58), lang_name(code), 42, true, TEXT);
-        ui.icon(x + 271, 235, 22, Icon::Chevron, accent);
+        if !inbound {
+            ui.icon(x + 271, 235, 22, Icon::Chevron, accent);
+        }
         let detail = if inbound {
             c.s("/inbound/process")
         } else {
@@ -305,39 +315,36 @@ fn live(ui: &mut Layout, v: &View, l: Lang) {
             TEXT,
         );
     }
-    if c.s("/app/mode") == "vrchat" {
-        ui.fill(r(256, 382, 672, 1), 0, LINE);
-        ui.label(
-            r(256, 397, 158, 60),
-            l.t("보내는 방식", "Send as", "送信方法", "发送方式"),
-            26,
-            true,
-            TEXT,
-        );
-        for (x, text, icon, name) in [
-            (420, false, Icon::Voice, v.cable.voice_label(l)),
-            (
-                677,
-                true,
-                Icon::Text,
-                l.t("텍스트 모드", "Text only", "テキストモード", "文本模式"),
-            ),
-        ] {
-            let selected = text == v.cable.text_only(c);
-            ui.button(
-                r(x, 397, 251, 60),
-                if selected { SOFT } else { INK },
-                Some(if selected { SKY } else { LINE }),
-                Command::TextOnly(text),
-            );
-            ui.icon(x + 17, 415, 24, icon, if selected { SKY } else { MUTE });
-            ui.center(
-                r(x + 51, 397, 188, 60),
-                name,
-                27,
-                true,
-                if selected { TEXT } else { MUTE },
-            );
-        }
+    ui.fill(r(256, 382, 672, 1), 0, LINE);
+    ui.button(
+        r(256, 396, 226, 54),
+        if v.mic_muted { SOFT } else { PAPER },
+        Some(if v.mic_muted { SKY } else { LINE }),
+        Command::MuteMicrophone,
+    );
+    ui.icon(270, 411, 22, Icon::Mic, if v.mic_muted { MUTE } else { SKY });
+    ui.center(
+        r(297, 396, 175, 54),
+        if v.mic_muted {
+            l.t("Включить микрофон", "Unmute mic", "", "")
+        } else {
+            l.t("Выключить микрофон", "Mute mic", "", "")
+        },
+        20,
+        true,
+        if v.mic_muted { MUTE } else { TEXT },
+    );
+    let (status, error_page) = super::wrist::live_status(v, l);
+    if let Some(page) = error_page {
+        ui.button(r(494, 396, 434, 54), INK, Some(ALERT), Command::Open(Screen::System { page }));
+    } else {
+        ui.surface(r(494, 396, 434, 54), 10, INK, Some(LINE), None);
     }
+    ui.label(
+        r(507, 396, 411, 54),
+        &status,
+        18,
+        false,
+        if error_page.is_some() { ALERT } else { MUTE },
+    );
 }
