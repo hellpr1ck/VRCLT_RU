@@ -130,7 +130,7 @@ impl Layout {
             let x = 24 + i * 344;
             let width = 328;
             let on = c.b(Config::switch_path(inbound));
-            let code = c.s(Config::target_path(inbound));
+            let code = if inbound { "ru" } else { c.s(Config::target_path(inbound)) };
             self.surface(r(x, y, width, 391 - y), 15, PAPER, Some(LINE), None);
             self.button(
                 r(x + 6, y + 6, width - 12, 66),
