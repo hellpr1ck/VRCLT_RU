@@ -731,10 +731,42 @@ impl Studio {
             return;
         }
         *current = value;
+        if path == "/tts/provider" {
+            let provider = cfg.s("/tts/provider").to_owned();
+            let target = cfg.s("/outbound/target_language").to_owned();
+            if matches!(provider.as_str(), "kokoro" | "piper")
+                && !target.eq_ignore_ascii_case("ru")
+            {
+                let voice_path = if provider == "kokoro" {
+                    "/tts/kokoro_voice"
+                } else {
+                    "/tts/piper_voice"
+                };
+                let language_path = if provider == "kokoro" {
+                    "/tts/kokoro_language"
+                } else {
+                    "/tts/piper_language"
+                };
+                let current_voice = cfg.s(voice_path);
+                let available = crate::audio::local_tts::installed_voices_for_language(
+                    &provider,
+                    &target,
+                    self.lang,
+                );
+                if !available.iter().any(|voice| voice.id == current_voice)
+                    && let Some(voice) = available.first()
+                {
+                    *cfg.data.pointer_mut(voice_path).unwrap() = voice.id.clone().into();
+                    *cfg.data.pointer_mut(language_path).unwrap() = voice.language.clone().into();
+                }
+            }
+        }
         if self.save(cfg) {
             if self.page != Page::Live {
-                if let Some(draft) = self.draft.data.pointer_mut(path) {
-                    *draft = self.cfg.data.pointer(path).unwrap().clone();
+                for key in [path, "/tts/kokoro_voice", "/tts/kokoro_language", "/tts/piper_voice", "/tts/piper_language"] {
+                    if let Some(draft) = self.draft.data.pointer_mut(key) {
+                        *draft = self.cfg.data.pointer(key).unwrap().clone();
+                    }
                 }
             }
             for i in 0..2 {
