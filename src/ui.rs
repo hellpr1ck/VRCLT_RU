@@ -721,7 +721,12 @@ impl Studio {
                 if let Some(draft) = self.draft.data.pointer_mut(path) {
                     *draft = self.cfg.data.pointer(path).unwrap().clone();
                 }
-                for key in ["/tts/kokoro_voice", "/tts/kokoro_language", "/tts/piper_voice", "/tts/piper_language"] {
+                for key in [
+                    "/tts/kokoro_voice",
+                    "/tts/kokoro_language",
+                    "/tts/piper_voice",
+                    "/tts/piper_language",
+                ] {
                     if let Some(draft) = self.draft.data.pointer_mut(key) {
                         *draft = self.cfg.data.pointer(key).unwrap().clone();
                     }
@@ -781,7 +786,13 @@ impl Studio {
         }
         if self.save(cfg) {
             if self.page != Page::Live {
-                for key in [path, "/tts/kokoro_voice", "/tts/kokoro_language", "/tts/piper_voice", "/tts/piper_language"] {
+                for key in [
+                    path,
+                    "/tts/kokoro_voice",
+                    "/tts/kokoro_language",
+                    "/tts/piper_voice",
+                    "/tts/piper_language",
+                ] {
                     if let Some(draft) = self.draft.data.pointer_mut(key) {
                         *draft = self.cfg.data.pointer(key).unwrap().clone();
                     }
@@ -1389,7 +1400,12 @@ impl Studio {
                             let installed = KOKORO_VOICES.iter().any(|voice| {
                                 voice.language_code == *code && local_tts::kokoro_voice_installed(voice.id)
                             });
-                            let label = format!("{} · {}", name, if installed { "✓ Скачан" } else { "↓ Не скачан" });
+                            let state = if installed {
+                                "✓ Скачан"
+                            } else {
+                                "↓ Не скачан"
+                            };
+                            let label = format!("{name} · {state}");
                             ui.selectable_value(&mut language, (*code).to_owned(), label);
                         }
                     });
@@ -1418,8 +1434,17 @@ impl Studio {
                             ui.selectable_value(
                                 &mut voice,
                                 item.id.to_owned(),
-                                format!("{} · {}", if lang == Lang::Ru { item.voice_name_ru } else { item.voice_name },
-                                    if local_tts::kokoro_voice_installed(item.id) { "✓ Скачан" } else { "↓ Не скачан" }),
+                                let name = if lang == Lang::Ru {
+                                item.voice_name_ru
+                            } else {
+                                item.voice_name
+                            };
+                            let state = if local_tts::kokoro_voice_installed(item.id) {
+                                "✓ Скачан"
+                            } else {
+                                "↓ Не скачан"
+                            };
+                            format!("{name} · {state}"),
                             );
                         }
                     });
@@ -1534,13 +1559,26 @@ impl Studio {
                     voice.language_code == language && local_tts::piper_voice_installed(voice)
                 });
                 ComboBox::from_id_salt("piper-language")
-                    .selected_text(format!("{} · {}", selected_name, if selected_installed { "✓ Скачан" } else { "↓ Не скачан" }))
+                    .selected_text(format!(
+                        "{} · {}",
+                        selected_name,
+                        if selected_installed {
+                            "✓ Скачан"
+                        } else {
+                            "↓ Не скачан"
+                        }
+                    ))
                     .show_ui(ui, |ui| {
                         for (code, name) in &languages {
                             let installed = self.piper_catalog.iter().any(|voice| {
                                 voice.language_code == *code && local_tts::piper_voice_installed(voice)
                             });
-                            let label = format!("{} · {}", name, if installed { "✓ Скачан" } else { "↓ Не скачан" });
+                            let state = if installed {
+                                "✓ Скачан"
+                            } else {
+                                "↓ Не скачан"
+                            };
+                            let label = format!("{name} · {state}");
                             ui.selectable_value(&mut language, code.clone(), label);
                         }
                     });
@@ -1560,13 +1598,25 @@ impl Studio {
             ui.add_enabled_ui(!busy, |ui| {
                 let selected = available.iter()
                     .find(|voice| voice.id == voice_id)
-                    .map(|voice| format!("{} · {}", voice.label(lang), if local_tts::piper_voice_installed(voice) { "✓ Скачан" } else { "↓ Не скачан" }))
+                    .map(|voice| {
+                        let state = if local_tts::piper_voice_installed(voice) {
+                            "✓ Скачан"
+                        } else {
+                            "↓ Не скачан"
+                        };
+                        format!("{} · {state}", voice.label(lang))
+                    })
                     .unwrap_or_else(|| "—".into());
                 ComboBox::from_id_salt("piper-voice")
                     .selected_text(selected)
                     .show_ui(ui, |ui| {
                         for item in &available {
-                            let label = format!("{} · {}", item.label(lang), if local_tts::piper_voice_installed(item) { "✓ Скачан" } else { "↓ Не скачан" });
+                            let state = if local_tts::piper_voice_installed(item) {
+                                "✓ Скачан"
+                            } else {
+                                "↓ Не скачан"
+                            };
+                            let label = format!("{} · {state}", item.label(lang));
                             ui.selectable_value(&mut voice_id, item.id.clone(), label);
                         }
                     });
@@ -2638,7 +2688,9 @@ impl eframe::App for Studio {
                     self.set_tts_voice(voice, language, ctx);
                 }
                 Action::InstallWhisper(backend) => {
-                    self.begin_whisper_install(crate::audio::local_whisper::Backend::from_setting(&backend));
+                    self.begin_whisper_install(
+                        crate::audio::local_whisper::Backend::from_setting(&backend),
+                    );
                     self.update_vr();
                 }
                 Action::StartSession => {
