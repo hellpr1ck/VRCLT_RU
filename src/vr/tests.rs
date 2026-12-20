@@ -402,13 +402,13 @@ fn captions_settings_show_conversation_history_in_dashboard_and_wrist_ui() {
     let wrist = wrist::Layout::build_with_dialogue(&menu, &v, Lang::Ru, &rows);
     assert!(wrist.parts.iter().any(|part| {
         matches!(part, Part::Transcript(rect, visible, 13)
-            if rect.x == 40 && rect.y == 335 && rect.w == 640 && visible == &rows)
+            if rect.x == 40 && rect.y == 309 && rect.w == 640 && visible == &rows)
     }));
 
     let dashboard = dashboard::layout_with_dialogue(&menu, &v, Lang::Ru, &rows);
     assert!(dashboard.parts.iter().any(|part| {
         matches!(part, Part::Transcript(rect, visible, 13)
-            if rect.x == 272 && rect.y == 364 && rect.w == 640 && visible == &rows)
+            if rect.x == 272 && rect.y == 338 && rect.w == 640 && visible == &rows)
     }));
 }
 
