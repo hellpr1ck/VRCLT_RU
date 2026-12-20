@@ -125,10 +125,6 @@ impl Cable {
     pub fn text_only(self, cfg: &crate::config::Config) -> bool {
         cfg.b("/outbound/text_only")
     }
-    pub fn voice_label(self, l: crate::labels::Lang) -> &'static str {
-        l.t("번역 음성", "Translated voice", "翻訳音声", "翻译语音")
-    }
-
 }
 pub fn virtual_device(name: &str) -> bool {
     let name = name.to_lowercase();
