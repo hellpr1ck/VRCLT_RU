@@ -171,6 +171,7 @@ pub enum Action {
     MicrophoneMute(bool),
     SystemSetting { path: &'static str, value: String },
     TtsVoice { voice: String, language: String },
+    InstallWhisper(String),
     Show,
     OpenSettings,
     StopSession,
