@@ -125,6 +125,7 @@ fn view() -> View {
         install_name: String::new(),
         install_status: String::new(),
         system_redirect: None,
+        system_error: String::new(),
     }
 }
 fn approx(a: [f32; 3], b: [f32; 3]) {
