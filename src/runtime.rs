@@ -580,9 +580,10 @@ impl Route {
     }
     pub fn set_monitor(&mut self, cfg: &Config) {
         let name = cfg.s("/outbound/monitor_device");
+        let text_only = cfg.s("/app/mode") != "vrchat" && cfg.b("/outbound/text_only");
         let enabled = self.lane.translating
             && !self.lane.inbound
-            && !cfg.b("/outbound/text_only")
+            && !text_only
             && cfg.b("/outbound/voice_output")
             && !name.is_empty();
         let queue = enabled.then(|| Arc::new(AudioQueue::new(24000 * 2 * 45)));
@@ -749,6 +750,7 @@ mod tests {
     #[test]
     fn changing_monitor_preserves_primary_audio_and_text_mode_stays_silent() {
         let mut cfg = Config::default();
+        cfg.data["app"]["mode"] = "discord".into();
         cfg.data["outbound"]["text_only"] = false.into();
         cfg.data["outbound"]["voice_output"] = true.into();
         let lane = Arc::new(Lane::new(false, 16000, true, Default::default(), None));
