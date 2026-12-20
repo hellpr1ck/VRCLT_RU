@@ -31,6 +31,7 @@ pub struct Renderer {
     bold: FontRef<'static>,
     fallback: FontRef<'static>,
     pinned: Option<Scripts>,
+    transcript: crate::captions::TextRenderer,
 }
 impl Default for Renderer {
     fn default() -> Self {
@@ -39,6 +40,7 @@ impl Default for Renderer {
             bold: FontRef::try_from_slice(PRETENDARD_BOLD).unwrap(),
             fallback: FontRef::try_from_slice(CJK).unwrap(),
             pinned: None,
+            transcript: crate::captions::TextRenderer::for_headset(),
         }
     }
 }
@@ -427,6 +429,25 @@ impl Renderer {
                 }
                 Part::Label(rect, s, size, weight, center, c) => {
                     self.text(&mut canvas, *rect, s, *size as f32, *weight, *center, *c)
+                }
+                Part::Transcript(rect, rows, size) => {
+                    let width = rect.w.max(0) as usize;
+                    let height = rect.h.max(0) as usize;
+                    if width > 0 && height > 0 {
+                        let mut pixels = vec![Color32::TRANSPARENT; width * height];
+                        self.transcript.draw(rows, width, height, *size as f32, &mut pixels);
+                        for (index, pixel) in pixels.into_iter().enumerate() {
+                            let [red, green, blue, alpha] = pixel.to_srgba_unmultiplied();
+                            if alpha > 0 {
+                                canvas.dot(
+                                    rect.x + (index % width) as i32,
+                                    rect.y + (index / width) as i32,
+                                    Color32::from_rgb(red, green, blue),
+                                    alpha as f32 / 255.0,
+                                );
+                            }
+                        }
+                    }
                 }
                 Part::Icon(rect, id, c) => canvas.icon(*id, *rect, *c),
             }
