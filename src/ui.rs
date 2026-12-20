@@ -598,6 +598,20 @@ impl Studio {
         self.vr = crate::vr::Vr::start(self.vr_view(), self.tx.clone(), ctx.clone());
     }
     fn vr_view(&self) -> crate::vr::View {
+        let installing = self.install_rx.is_some();
+        let install_status = if installing {
+            let progress = &self.install_progress;
+            match progress.total {
+                Some(total) if total > 0 => format!(
+                    "{} · {}%",
+                    progress.stage,
+                    progress.downloaded.saturating_mul(100).saturating_div(total).min(100)
+                ),
+                _ => progress.stage.clone(),
+            }
+        } else {
+            self.install_status.clone()
+        };
         crate::vr::View {
             cfg: self.cfg.clone(),
             cable: self.cable(),
@@ -613,6 +627,9 @@ impl Studio {
                 self.cfg.s("/outbound/target_language"),
                 self.lang,
             ),
+            installing,
+            install_name: self.install_name.clone(),
+            install_status,
         }
     }
     fn route(&mut self, i: usize, ctx: &Context) {
@@ -2532,6 +2549,7 @@ impl Studio {
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         apply_scripts(ctx, Scripts::of(&self.cfg, self.lang));
+        let mut vr_install_changed = false;
         if let Some(rx) = &self.install_progress_rx {
             while let Ok(progress) = rx.try_recv() {
                 let now = Instant::now();
@@ -2549,7 +2567,11 @@ impl eframe::App for Studio {
                     }
                 }
                 self.install_progress = progress;
+                vr_install_changed = true;
             }
+        }
+        if vr_install_changed {
+            self.update_vr();
         }
         let install_result = self.install_rx.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(result) => Some(result),
@@ -2559,6 +2581,8 @@ impl eframe::App for Studio {
             Err(mpsc::TryRecvError::Empty) => None,
         });
         if let Some(result) = install_result {
+            let whisper_install = self.install_name.starts_with("Whisper");
+            let installed = result.is_ok();
             self.install_rx = None;
             self.install_progress_rx = None;
             self.install_started_at = None;
@@ -2573,6 +2597,13 @@ impl eframe::App for Studio {
                 ),
             };
             self.install_name.clear();
+            if whisper_install && installed && self.running {
+                for i in 0..2 {
+                    self.route(i, ctx);
+                }
+            } else {
+                self.update_vr();
+            }
         }
         if self.install_rx.is_some() {
             ctx.request_repaint_after(Duration::from_millis(120));
@@ -2604,6 +2635,9 @@ impl eframe::App for Studio {
                 }
                 Action::TtsVoice { voice, language } => {
                     self.set_tts_voice(voice, language, ctx);
+                }
+                Action::InstallWhisper(backend) => {
+                    self.begin_whisper_install(crate::audio::local_whisper::Backend::from_setting(&backend));
                 }
                 Action::StartSession => {
                     if Self::validate(&self.cfg, self.lang, self.cable()).is_err() {
