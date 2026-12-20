@@ -24,6 +24,9 @@ pub enum Command {
     Listen,
     Pick(String),
     More(i32),
+    MuteMicrophone,
+    SystemSetting { path: &'static str, value: &'static str },
+    TtsVoice { voice: String, language: String },
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MicStatus {
@@ -92,6 +95,13 @@ impl Menu {
             Command::Session => return Some(Action::StartSession),
             Command::Interface(code) => return Some(Action::Interface(code)),
             Command::SpeechFilter(inbound) => return Some(Action::SpeechFilter(inbound)),
+            Command::MuteMicrophone => return Some(Action::MicrophoneMute(!view.mic_muted)),
+            Command::SystemSetting { path, value } => {
+                return Some(Action::SystemSetting { path, value: value.to_owned() });
+            }
+            Command::TtsVoice { voice, language } => {
+                return Some(Action::TtsVoice { voice, language });
+            }
             Command::Target(inbound, code) => {
                 if crate::provider::supports_target(view.cfg.engine(inbound), &code) {
                     self.press(Command::Open(Screen::Live), view, dashboard);
