@@ -131,7 +131,7 @@ impl Layout {
             let width = 328;
             let on = c.b(Config::switch_path(inbound));
             let code = if inbound { "ru" } else { c.s(Config::target_path(inbound)) };
-            self.surface(r(x, y, width, 391 - y), 15, PAPER, Some(LINE), None);
+            self.surface(r(x, y, width, 362 - y), 15, PAPER, Some(LINE), None);
             self.button(
                 r(x + 6, y + 6, width - 12, 66),
                 PAPER,
@@ -335,13 +335,13 @@ impl Layout {
                     )
                     .unwrap_or(false);
                     self.label(
-                        r(27, 256, 660, 26),
+                        r(27, 265, 660, 24),
                         if installed {
                             l.t("Whisper установлен", "Whisper is installed", "", "")
                         } else {
                             l.t("Whisper не установлен", "Whisper is not installed", "", "")
                         },
-                        20,
+                        18,
                         false,
                         if installed { MINT } else { MUTE },
                     );
@@ -354,7 +354,7 @@ impl Layout {
                         let x = 24 + i as i32 * 344;
                         let selected = backend == value;
                         self.button(
-                            r(x, 290, 328, 50),
+                            r(x, 291, 328, 48),
                             if selected { SOFT } else { PAPER },
                             Some(if selected { SKY } else { LINE }),
                             Command::SystemSetting {
@@ -363,9 +363,9 @@ impl Layout {
                             },
                         );
                         self.center(
-                            r(x + 8, 290, 312, 50),
+                            r(x + 8, 291, 312, 48),
                             label,
-                            24,
+                            23,
                             true,
                             if selected { TEXT } else { MUTE },
                         );
@@ -382,29 +382,32 @@ impl Layout {
                                 "",
                             )
                         };
-                        self.label(r(27, 348, 660, 28), status, 17, false, MINT);
-                    } else if !v.install_status.is_empty() && v.install_name.is_empty() {
-                        self.label(
-                            r(27, 348, 660, 28),
-                            &v.install_status,
-                            16,
-                            false,
-                            ALERT,
-                        );
-                    } else if !installed {
-                        self.button(
-                            r(24, 344, 672, 42),
-                            SOFT,
-                            Some(SKY),
-                            Command::InstallWhisper(backend.to_owned()),
-                        );
-                        self.center(
-                            r(32, 344, 656, 42),
-                            l.t("Установить Whisper", "Install Whisper", "", ""),
-                            23,
-                            true,
-                            TEXT,
-                        );
+                        self.label(r(27, 342, 660, 24), status, 16, false, MINT);
+                    } else {
+                        if !v.install_status.is_empty() && v.install_name.is_empty() {
+                            self.label(
+                                r(27, 342, 660, 24),
+                                &v.install_status,
+                                15,
+                                false,
+                                ALERT,
+                            );
+                        }
+                        if !installed {
+                            self.button(
+                                r(24, 366, 672, 24),
+                                SOFT,
+                                Some(SKY),
+                                Command::InstallWhisper(backend.to_owned()),
+                            );
+                            self.center(
+                                r(32, 366, 656, 24),
+                                l.t("Установить Whisper", "Install Whisper", "", ""),
+                                19,
+                                true,
+                                TEXT,
+                            );
+                        }
                     }
                 } else {
                     self.label(
