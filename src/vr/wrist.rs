@@ -71,7 +71,7 @@ impl Layout {
                 if v.running { MINT } else { MUTE },
             );
             let (label, id) = if v.running {
-                (l.t("재시작", "Restart", "再起動", "重启"), Icon::Restart)
+                (l.t("Стоп", "Stop", "停止", "停止"), Icon::Stop)
             } else {
                 (l.start(), Icon::Play)
             };
@@ -196,22 +196,17 @@ impl Layout {
             }
         }
         self.button(
-            r(36, 365, 304, 26),
+            r(296, 356, 56, 38),
             if v.mic_muted { SOFT } else { INK },
-            Some(if v.mic_muted { SKY } else { LINE }),
+            Some(if v.mic_muted { ALERT } else { LINE }),
             Command::MuteMicrophone,
         );
-        self.icon(48, 370, 16, Icon::Mic, if v.mic_muted { MUTE } else { SKY });
-        self.center(
-            r(70, 365, 260, 26),
-            if v.mic_muted {
-                l.t("Включить микрофон", "Unmute microphone", "", "")
-            } else {
-                l.t("Выключить микрофон", "Mute microphone", "", "")
-            },
-            19,
-            true,
-            if v.mic_muted { MUTE } else { TEXT },
+        self.icon(
+            312,
+            363,
+            24,
+            if v.mic_muted { Icon::MicOff } else { Icon::Mic },
+            if v.mic_muted { ALERT } else { SKY },
         );
         let (status, error_page) = live_status(v, l);
         if let Some(page) = error_page {
@@ -1283,12 +1278,12 @@ mod tests {
             "incoming Russian captions must not open a language picker"
         );
         assert!(matches!(
-            menu.press(at(&layout, 188., 378.).unwrap(), &v, false),
+            menu.press(at(&layout, 324., 375.).unwrap(), &v, false),
             Some(Action::MicrophoneMute(true))
         ));
         assert!(matches!(
             menu.press(at(&layout, 604., 47.).unwrap(), &v, false),
-            Some(Action::StartSession)
+            Some(Action::StopSession)
         ));
         menu.press(Command::Open(Screen::Settings), &v, false);
         menu.press(Command::Open(Screen::System { page: 0 }), &v, false);

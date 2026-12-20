@@ -7,18 +7,18 @@ use eframe::egui::Color32;
 pub enum Icon {
     Brand,
     Voice,
-    Text,
     Talk,
     Settings,
     Chevron,
     Back,
     Next,
     Mic,
+    MicOff,
     Placement,
     Captions,
     Globe,
-    Restart,
     Play,
+    Stop,
     Minus,
     Plus,
     Reset,
@@ -148,6 +148,7 @@ impl Canvas {
             Icon::Next | Icon::Chevron => path(self, &[(9., 5.), (16., 12.), (9., 19.)]),
             Icon::Back => path(self, &[(15., 5.), (8., 12.), (15., 19.)]),
             Icon::Play => path(self, &[(7., 4.), (20., 12.), (7., 20.), (7., 4.)]),
+            Icon::Stop => self.round(bounds(6, 6, 12, 12), 2, c),
             Icon::Voice => {
                 path(
                     self,
@@ -164,22 +165,6 @@ impl Canvas {
                 path(self, &[(15., 8.), (17., 12.), (15., 16.)]);
                 path(self, &[(18., 5.), (21., 12.), (18., 19.)]);
             }
-            Icon::Text => {
-                path(
-                    self,
-                    &[
-                        (3., 5.),
-                        (21., 5.),
-                        (21., 16.),
-                        (11., 16.),
-                        (6., 20.),
-                        (6., 16.),
-                        (3., 16.),
-                        (3., 5.),
-                    ],
-                );
-                path(self, &[(7., 10.), (17., 10.)]);
-            }
             Icon::Settings => {
                 for (y, x) in [(5., 8.), (12., 16.), (19., 10.)] {
                     path(self, &[(3., y), (x - 3., y)]);
@@ -187,7 +172,7 @@ impl Canvas {
                     ring(self, x, y, 2.5, 2.5);
                 }
             }
-            Icon::Mic => {
+            Icon::Mic | Icon::MicOff => {
                 ring(self, 12., 9., 3.5, 6.5);
                 path(
                     self,
@@ -201,6 +186,9 @@ impl Canvas {
                     ],
                 );
                 path(self, &[(12., 18.), (12., 22.)]);
+                if icon == Icon::MicOff {
+                    path(self, &[(4., 4.), (20., 20.)]);
+                }
             }
             Icon::Placement => {
                 path(self, &[(3., 9.), (3., 3.), (9., 3.)]);
@@ -221,7 +209,7 @@ impl Canvas {
                 ring(self, 12., 12., 4., 9.);
                 path(self, &[(3., 12.), (21., 12.)]);
             }
-            Icon::Restart | Icon::Refresh | Icon::Reset => {
+            Icon::Refresh | Icon::Reset => {
                 path(
                     self,
                     &[

@@ -181,7 +181,7 @@ pub fn layout(menu: &Menu, v: &View, l: Lang) -> Layout {
         if v.running { MINT } else { MUTE },
     );
     let (icon, action) = if v.running {
-        (Icon::Restart, l.t("재시작", "Restart", "再起動", "重启"))
+        (Icon::Stop, l.t("Стоп", "Stop", "停止", "停止"))
     } else {
         (Icon::Play, l.start())
     };
@@ -319,31 +319,26 @@ fn live(ui: &mut Layout, v: &View, l: Lang) {
     }
     ui.fill(r(256, 382, 672, 1), 0, LINE);
     ui.button(
-        r(256, 396, 226, 54),
+        r(256, 396, 58, 54),
         if v.mic_muted { SOFT } else { PAPER },
-        Some(if v.mic_muted { SKY } else { LINE }),
+        Some(if v.mic_muted { ALERT } else { LINE }),
         Command::MuteMicrophone,
     );
-    ui.icon(270, 411, 22, Icon::Mic, if v.mic_muted { MUTE } else { SKY });
-    ui.center(
-        r(297, 396, 175, 54),
-        if v.mic_muted {
-            l.t("Включить микрофон", "Unmute mic", "", "")
-        } else {
-            l.t("Выключить микрофон", "Mute mic", "", "")
-        },
-        20,
-        true,
-        if v.mic_muted { MUTE } else { TEXT },
+    ui.icon(
+        272,
+        410,
+        26,
+        if v.mic_muted { Icon::MicOff } else { Icon::Mic },
+        if v.mic_muted { ALERT } else { SKY },
     );
     let (status, error_page) = super::wrist::live_status(v, l);
     if let Some(page) = error_page {
-        ui.button(r(494, 396, 434, 54), INK, Some(ALERT), Command::Open(Screen::System { page }));
+        ui.button(r(326, 396, 602, 54), INK, Some(ALERT), Command::Open(Screen::System { page }));
     } else {
-        ui.surface(r(494, 396, 434, 54), 10, INK, Some(LINE), None);
+        ui.surface(r(326, 396, 602, 54), 10, INK, Some(LINE), None);
     }
     ui.label(
-        r(507, 396, 411, 54),
+        r(339, 396, 576, 54),
         &status,
         18,
         false,
