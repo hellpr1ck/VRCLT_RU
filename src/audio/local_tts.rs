@@ -842,14 +842,6 @@ pub fn installed_voices_for_language(
     }
 }
 
-pub fn first_installed_voice_for_language(
-    provider: &str,
-    language: &str,
-) -> Option<InstalledVoice> {
-    installed_voices_for_language(provider, language, crate::labels::Lang::Ru)
-        .into_iter()
-        .next()
-}
 
 
 pub async fn install_piper_voice(
