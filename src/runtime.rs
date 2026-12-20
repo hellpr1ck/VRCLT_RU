@@ -263,6 +263,8 @@ pub struct Lane {
     /// Speech frames are buffered separately until all selected engines have warmed up.
     pub pipeline_ready: AtomicBool,
     pub speech_filter: AtomicBool,
+    /// Outbound microphone capture stays alive while muted so warmed engines are retained.
+    microphone_muted: AtomicBool,
     pub level: AtomicU32,
     pub wake: Notify,
     pub input: AudioQueue,
@@ -299,6 +301,7 @@ impl Lane {
             translating,
             pipeline_ready: AtomicBool::new(!translating),
             speech_filter: AtomicBool::new(false),
+            microphone_muted: AtomicBool::new(false),
             level: AtomicU32::new(0),
             wake: Notify::new(),
             // Buffer up to 30 seconds so the first phrase survives a cold model startup.
@@ -329,6 +332,17 @@ impl Lane {
     }
     pub fn repaint(&self) {
         self.ctx.request_repaint();
+    }
+    pub fn set_microphone_muted(&self, muted: bool) {
+        if self.inbound || self.microphone_muted.swap(muted, Ordering::AcqRel) == muted {
+            return;
+        }
+        self.input.clear();
+        *self.last_voice.lock() = None;
+        self.repaint();
+    }
+    pub fn microphone_muted(&self) -> bool {
+        !self.inbound && self.microphone_muted.load(Ordering::Acquire)
     }
     /// Unparks `worker` on every caption change for as long as that thread lives.
     pub fn wake_on_caption(&self, worker: &Arc<thread::Thread>) {
@@ -455,7 +469,9 @@ impl<'a> AudioRoute<'a> {
                 passthrough: None,
             });
         }
-        let text_only = cfg.b("/outbound/text_only");
+        // VRChat voice output is always translated speech; an old "text only"
+        // setting must not silently disable the live microphone route there.
+        let text_only = cfg.s("/app/mode") != "vrchat" && cfg.b("/outbound/text_only");
         // The translated voice is sent directly to the configured Windows output
         // endpoint. No VB-CABLE passthrough or driver is needed for this route.
         let speak = translating && !text_only && cfg.b("/outbound/voice_output");
@@ -476,6 +492,7 @@ impl Route {
         echo: Arc<Mutex<Option<Instant>>>,
         captions: Option<watch::Sender<(String, String)>>,
         provider_override: Arc<Mutex<Option<String>>>,
+        microphone_muted: bool,
     ) -> Self {
         let AudioRoute {
             translating,
@@ -498,6 +515,7 @@ impl Route {
             }),
         );
         lane.provider_override = provider_override;
+        lane.set_microphone_muted(microphone_muted);
         lane.partial_interval = Duration::from_secs_f64(if inbound {
             cfg.n("/audio/subtitle_partial_interval_sec", 0.15)
                 .clamp(0.05, 10.)
