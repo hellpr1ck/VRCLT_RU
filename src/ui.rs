@@ -1422,19 +1422,28 @@ impl Studio {
             ui.label(lang.t("Голос", "Voice", "", ""));
             ui.add_enabled_ui(!busy, |ui| {
                 ComboBox::from_id_salt("kokoro-voice")
-                    .selected_text(voices.iter()
-                        .find(|item| item.id == voice)
-                        .map(|item| {
-                            let name = if lang == Lang::Ru { item.voice_name_ru } else { item.voice_name };
-                            format!("{} · {}", name, if local_tts::kokoro_voice_installed(item.id) { "✓ Скачан" } else { "↓ Не скачан" })
-                        })
-                        .unwrap_or_else(|| "—".into()))
+                    .selected_text(
+                        voices
+                            .iter()
+                            .find(|item| item.id == voice)
+                            .map(|item| {
+                                let name = if lang == Lang::Ru {
+                                    item.voice_name_ru
+                                } else {
+                                    item.voice_name
+                                };
+                                let state = if local_tts::kokoro_voice_installed(item.id) {
+                                    "✓ Скачан"
+                                } else {
+                                    "↓ Не скачан"
+                                };
+                                format!("{name} · {state}")
+                            })
+                            .unwrap_or_else(|| "—".into()),
+                    )
                     .show_ui(ui, |ui| {
                         for item in &voices {
-                            ui.selectable_value(
-                                &mut voice,
-                                item.id.to_owned(),
-                                let name = if lang == Lang::Ru {
+                            let name = if lang == Lang::Ru {
                                 item.voice_name_ru
                             } else {
                                 item.voice_name
@@ -1444,8 +1453,8 @@ impl Studio {
                             } else {
                                 "↓ Не скачан"
                             };
-                            format!("{name} · {state}"),
-                            );
+                            let label = format!("{name} · {state}");
+                            ui.selectable_value(&mut voice, item.id.to_owned(), label);
                         }
                     });
             });
