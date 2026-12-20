@@ -2696,6 +2696,7 @@ impl eframe::App for Studio {
                     self.set_tts_voice(voice, language, ctx);
                 }
                 Action::InstallWhisper(backend) => {
+                    self.vr_system_error.clear();
                     self.begin_whisper_install(
                         crate::audio::local_whisper::Backend::from_setting(&backend),
                     );
