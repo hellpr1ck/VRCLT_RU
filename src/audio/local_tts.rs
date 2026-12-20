@@ -757,6 +757,93 @@ pub fn piper_voice_installed_id(voice_id: &str) -> bool {
         && runtime.is_some_and(|path| path.join("piper_tts").is_dir() && path.join("onnxruntime").is_dir())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstalledVoice {
+    pub id: String,
+    pub language: String,
+    pub name: String,
+}
+
+/// Return locally installed voices compatible with a target language.
+/// This checks files on disk and does not access the network.
+pub fn installed_voices_for_language(
+    provider: &str,
+    language: &str,
+    lang: crate::labels::Lang,
+) -> Vec<InstalledVoice> {
+    let target = language
+        .trim()
+        .to_ascii_lowercase()
+        .split(['-', '_'])
+        .next()
+        .unwrap_or("")
+        .to_owned();
+    if target.is_empty() || target == "ru" {
+        return Vec::new();
+    }
+
+    match provider {
+        "kokoro" => KOKORO_VOICES
+            .iter()
+            .filter(|voice| {
+                voice.language_code
+                    .to_ascii_lowercase()
+                    .split(['-', '_'])
+                    .next()
+                    .unwrap_or("")
+                    == target
+                    && kokoro_voice_installed(voice.id)
+            })
+            .map(|voice| InstalledVoice {
+                id: voice.id.to_owned(),
+                language: voice.language_code.to_owned(),
+                name: if lang == crate::labels::Lang::Ru {
+                    voice.voice_name_ru.to_owned()
+                } else {
+                    voice.voice_name.to_owned()
+                },
+            })
+            .collect(),
+        "piper" => {
+            let Ok(root) = piper_voice_root() else { return Vec::new() };
+            let Ok(entries) = fs::read_dir(root) else { return Vec::new() };
+            let mut voices = entries
+                .flatten()
+                .filter_map(|entry| {
+                    let path = entry.path();
+                    if path.extension().and_then(|ext| ext.to_str()) != Some("onnx") {
+                        return None;
+                    }
+                    let id = path.file_stem()?.to_str()?.to_owned();
+                    if !valid_voice_id(&id) || !piper_voice_installed_id(&id) {
+                        return None;
+                    }
+                    let language = id.split('-').next()?.replace('_', "-");
+                    let base = language
+                        .to_ascii_lowercase()
+                        .split(['-', '_'])
+                        .next()
+                        .unwrap_or("");
+                    if base != target {
+                        return None;
+                    }
+                    let voice_name = id.split('-').nth(1).unwrap_or(&id);
+                    Some(InstalledVoice {
+                        id,
+                        language,
+                        name: localized_voice_name(voice_name, lang),
+                    })
+                })
+                .collect::<Vec<_>>();
+            voices.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+            voices
+        }
+        _ => Vec::new(),
+    }
+}
+
+
+
 pub async fn install_piper_voice(
     voice: &PiperVoiceInfo,
     progress: Option<Sender<InstallProgress>>,

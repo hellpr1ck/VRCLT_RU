@@ -263,6 +263,8 @@ pub struct Lane {
     /// Speech frames are buffered separately until all selected engines have warmed up.
     pub pipeline_ready: AtomicBool,
     pub speech_filter: AtomicBool,
+    /// Outbound microphone capture stays alive while muted so warmed engines are retained.
+    microphone_muted: AtomicBool,
     pub level: AtomicU32,
     pub wake: Notify,
     pub input: AudioQueue,
@@ -299,6 +301,7 @@ impl Lane {
             translating,
             pipeline_ready: AtomicBool::new(!translating),
             speech_filter: AtomicBool::new(false),
+            microphone_muted: AtomicBool::new(false),
             level: AtomicU32::new(0),
             wake: Notify::new(),
             // Buffer up to 30 seconds so the first phrase survives a cold model startup.
@@ -329,6 +332,17 @@ impl Lane {
     }
     pub fn repaint(&self) {
         self.ctx.request_repaint();
+    }
+    pub fn set_microphone_muted(&self, muted: bool) {
+        if self.inbound || self.microphone_muted.swap(muted, Ordering::AcqRel) == muted {
+            return;
+        }
+        self.input.clear();
+        *self.last_voice.lock() = None;
+        self.repaint();
+    }
+    pub fn microphone_muted(&self) -> bool {
+        !self.inbound && self.microphone_muted.load(Ordering::Acquire)
     }
     /// Unparks `worker` on every caption change for as long as that thread lives.
     pub fn wake_on_caption(&self, worker: &Arc<thread::Thread>) {
@@ -455,7 +469,9 @@ impl<'a> AudioRoute<'a> {
                 passthrough: None,
             });
         }
-        let text_only = cfg.b("/outbound/text_only");
+        // VRChat voice output is always translated speech; an old "text only"
+        // setting must not silently disable the live microphone route there.
+        let text_only = cfg.s("/app/mode") != "vrchat" && cfg.b("/outbound/text_only");
         // The translated voice is sent directly to the configured Windows output
         // endpoint. No VB-CABLE passthrough or driver is needed for this route.
         let speak = translating && !text_only && cfg.b("/outbound/voice_output");
@@ -476,6 +492,7 @@ impl Route {
         echo: Arc<Mutex<Option<Instant>>>,
         captions: Option<watch::Sender<(String, String)>>,
         provider_override: Arc<Mutex<Option<String>>>,
+        microphone_muted: bool,
     ) -> Self {
         let AudioRoute {
             translating,
@@ -498,6 +515,7 @@ impl Route {
             }),
         );
         lane.provider_override = provider_override;
+        lane.set_microphone_muted(microphone_muted);
         lane.partial_interval = Duration::from_secs_f64(if inbound {
             cfg.n("/audio/subtitle_partial_interval_sec", 0.15)
                 .clamp(0.05, 10.)
@@ -562,9 +580,10 @@ impl Route {
     }
     pub fn set_monitor(&mut self, cfg: &Config) {
         let name = cfg.s("/outbound/monitor_device");
+        let text_only = cfg.s("/app/mode") != "vrchat" && cfg.b("/outbound/text_only");
         let enabled = self.lane.translating
             && !self.lane.inbound
-            && !cfg.b("/outbound/text_only")
+            && !text_only
             && cfg.b("/outbound/voice_output")
             && !name.is_empty();
         let queue = enabled.then(|| Arc::new(AudioQueue::new(24000 * 2 * 45)));
@@ -624,6 +643,7 @@ mod tests {
         use crate::setup::Environment;
         let devices = Environment::default();
         let mut cfg = Config::default();
+        cfg.data["app"]["mode"] = "discord".into();
         cfg.data["dashboard"]["translation_on"] = true.into();
         cfg.data["outbound"]["text_only"] = false.into();
         cfg.data["outbound"]["voice_output"] = true.into();
@@ -634,6 +654,10 @@ mod tests {
         assert_eq!(select(&cfg, false), Some((true, true, None)));
 
         cfg.data["outbound"]["text_only"] = true.into();
+        assert_eq!(select(&cfg, false), Some((true, false, None)));
+        cfg.data["app"]["mode"] = "vrchat".into();
+        assert_eq!(select(&cfg, false), Some((true, true, None)));
+        cfg.data["app"]["mode"] = "discord".into();
         assert_eq!(select(&cfg, false), Some((true, false, None)));
         cfg.data["outbound"]["text_only"] = false.into();
 
@@ -653,6 +677,18 @@ mod tests {
                 .unwrap()
                 .speak
         );
+    }
+    #[test]
+    fn microphone_mute_is_non_destructive_and_only_applies_to_outbound_audio() {
+        let outbound = Lane::new(false, 16000, true, Default::default(), None);
+        outbound.set_microphone_muted(true);
+        assert!(outbound.microphone_muted());
+        outbound.set_microphone_muted(false);
+        assert!(!outbound.microphone_muted());
+
+        let inbound = Lane::new(true, 16000, true, Default::default(), None);
+        inbound.set_microphone_muted(true);
+        assert!(!inbound.microphone_muted());
     }
     #[test]
     fn first_inbound_words_and_translation_wake_the_overlay_before_the_next_tick() {
@@ -714,6 +750,7 @@ mod tests {
     #[test]
     fn changing_monitor_preserves_primary_audio_and_text_mode_stays_silent() {
         let mut cfg = Config::default();
+        cfg.data["app"]["mode"] = "discord".into();
         cfg.data["outbound"]["text_only"] = false.into();
         cfg.data["outbound"]["voice_output"] = true.into();
         let lane = Arc::new(Lane::new(false, 16000, true, Default::default(), None));

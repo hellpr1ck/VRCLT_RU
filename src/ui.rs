@@ -42,6 +42,9 @@ pub struct Studio {
     checks: checkup::Checkup,
     osc_health: Arc<std::sync::atomic::AtomicU8>,
     running: bool,
+    mic_muted: bool,
+    vr_system_redirect: Option<usize>,
+    vr_system_error: String,
     pending_volume: Option<(i32, Instant)>,
     rt: Runtime,
     routes: [Option<Route>; 2],
@@ -271,6 +274,9 @@ impl Studio {
             checks: Default::default(),
             osc_health: Default::default(),
             running: false,
+            mic_muted: false,
+            vr_system_redirect: None,
+            vr_system_error: String::new(),
             pending_volume: None,
             rt,
             routes: [None, None],
@@ -385,10 +391,44 @@ impl Studio {
             self.update_vr();
         }
     }
-    fn save(&mut self, c: Config) -> bool {
+    fn select_installed_voice(cfg: &mut Config, lang: Lang) {
+        let provider = cfg.s("/tts/provider").to_owned();
+        if !matches!(provider.as_str(), "kokoro" | "piper") {
+            return;
+        }
+        let target = cfg.s("/outbound/target_language").to_owned();
+        if target.is_empty() || target.eq_ignore_ascii_case("ru") {
+            return;
+        }
+        let voice_path = if provider == "kokoro" {
+            "/tts/kokoro_voice"
+        } else {
+            "/tts/piper_voice"
+        };
+        let language_path = if provider == "kokoro" {
+            "/tts/kokoro_language"
+        } else {
+            "/tts/piper_language"
+        };
+        let current_voice = cfg.s(voice_path).to_owned();
+        let available = crate::audio::local_tts::installed_voices_for_language(
+            &provider,
+            &target,
+            lang,
+        );
+        if !available.iter().any(|voice| voice.id == current_voice)
+            && let Some(voice) = available.first()
+        {
+            *cfg.data.pointer_mut(voice_path).unwrap() = voice.id.clone().into();
+            *cfg.data.pointer_mut(language_path).unwrap() = voice.language.clone().into();
+        }
+    }
+
+    fn save(&mut self, mut c: Config) -> bool {
         if self.load_error {
             return false;
         }
+        Self::select_installed_voice(&mut c, self.lang);
         let translation_provider_changed =
             c.s("/translation/provider") != self.cfg.s("/translation/provider");
         match c.save(&self.path) {
@@ -450,10 +490,11 @@ impl Studio {
             let target_base = target_language_normalized
                 .split(['-', '_']).next().unwrap_or("");
             // Russian TTS is deliberately not offered by local Kokoro/Piper.
+            let text_only = c.s("/app/mode") != "vrchat" && c.b("/outbound/text_only");
             let speaks = (if inbound {
                 c.b("/inbound/play_audio")
             } else {
-                !c.b("/outbound/text_only") && c.b("/outbound/voice_output")
+                !text_only && c.b("/outbound/voice_output")
             }) && target_base != "ru";
             let stt = c.s("/stt/provider");
             voicekit_required |= stt == "voicekit"
@@ -562,10 +603,20 @@ impl Studio {
         self.update_vr();
     }
     fn start(&mut self, ctx: &Context) {
+        self.vr_system_redirect = None;
+        self.vr_system_error.clear();
+        self.update_vr();
         if let Err((n, e)) = Self::validate(&self.cfg, self.lang, self.cable()) {
             self.start_vr(ctx);
             self.setup_page(n);
-            self.error = e;
+            self.error = e.clone();
+            if n == 1 {
+                self.vr_system_error = e.chars().take(120).collect();
+                self.vr_system_redirect = Some(
+                    crate::vr::settings_page_for_issue(&e, &self.cfg),
+                );
+                self.update_vr();
+            }
             return;
         }
         self.stop();
@@ -596,6 +647,21 @@ impl Studio {
         self.vr = crate::vr::Vr::start(self.vr_view(), self.tx.clone(), ctx.clone());
     }
     fn vr_view(&self) -> crate::vr::View {
+        let installing = self.install_rx.is_some();
+        let install_status = if installing {
+            let progress = &self.install_progress;
+            let stage = install_stage_label(&progress.stage, self.lang);
+            match progress.total {
+                Some(total) if total > 0 => format!(
+                    "{} · {}%",
+                    stage,
+                    (progress.downloaded.saturating_mul(100) / total).min(100)
+                ),
+                _ => stage,
+            }
+        } else {
+            self.install_status.clone()
+        };
         crate::vr::View {
             cfg: self.cfg.clone(),
             cable: self.cable(),
@@ -605,6 +671,17 @@ impl Studio {
                 .each_ref()
                 .map(|r| r.as_ref().map(|r| r.lane.clone())),
             running: self.running,
+            mic_muted: self.mic_muted,
+            tts_voices: crate::audio::local_tts::installed_voices_for_language(
+                self.cfg.s("/tts/provider"),
+                self.cfg.s("/outbound/target_language"),
+                self.lang,
+            ),
+            installing,
+            install_name: self.install_name.clone(),
+            install_status,
+            system_redirect: self.vr_system_redirect,
+            system_error: self.vr_system_error.clone(),
         }
     }
     fn route(&mut self, i: usize, ctx: &Context) {
@@ -612,15 +689,15 @@ impl Studio {
         let inbound = i == 1;
         self.retire_route(i);
         let mut captions = None;
-        let cable = self.cable();
         if !inbound {
             if self.running
                 && self.cfg.b("/outbound/enabled")
-                && (self.cfg.b("/outbound/chatbox")
-                    || (self.cfg.s("/app/mode") == "vrchat" && cable.text_only(&self.cfg)))
+                && self.cfg.b("/outbound/chatbox")
             {
                 let mut chat_cfg = self.cfg.clone();
-                chat_cfg.data["outbound"]["text_only"] = cable.text_only(&self.cfg).into();
+                let text_only = self.cfg.s("/app/mode") != "vrchat"
+                    && self.cfg.b("/outbound/text_only");
+                chat_cfg.data["outbound"]["text_only"] = text_only.into();
                 let chat = self
                     .chatbox
                     .get_or_insert_with(|| osc::Chatbox::start(self.rt.handle(), &chat_cfg));
@@ -643,6 +720,7 @@ impl Studio {
                 self.echo.clone(),
                 captions,
                 self.provider_override.clone(),
+                self.mic_muted,
             ));
         }
         self.update_vr();
@@ -658,15 +736,88 @@ impl Studio {
             if *v == value {
                 return;
             }
-            *v = value;
+            *v = value.clone();
         }
         if self.save(cfg) {
+            self.vr_system_error.clear();
             if self.page != Page::Live {
                 if let Some(draft) = self.draft.data.pointer_mut(path) {
                     *draft = self.cfg.data.pointer(path).unwrap().clone();
                 }
+                for key in [
+                    "/tts/kokoro_voice",
+                    "/tts/kokoro_language",
+                    "/tts/piper_voice",
+                    "/tts/piper_language",
+                ] {
+                    if let Some(draft) = self.draft.data.pointer_mut(key) {
+                        *draft = self.cfg.data.pointer(key).unwrap().clone();
+                    }
+                }
             }
             self.route(i, ctx);
+        }
+    }
+    fn set_microphone_muted(&mut self, muted: bool) {
+        if self.mic_muted == muted {
+            return;
+        }
+        self.mic_muted = muted;
+        if let Some(route) = &self.routes[0] {
+            route.lane.set_microphone_muted(muted);
+        }
+        self.update_vr();
+    }
+    fn set_system_setting(&mut self, path: &'static str, value: serde_json::Value, ctx: &Context) {
+        let mut cfg = self.cfg.clone();
+        let Some(current) = cfg.data.pointer_mut(path) else {
+            return;
+        };
+        if *current == value {
+            return;
+        }
+        *current = value;
+        if self.save(cfg) {
+            self.vr_system_error.clear();
+            if self.page != Page::Live {
+                for key in [
+                    path,
+                    "/tts/kokoro_voice",
+                    "/tts/kokoro_language",
+                    "/tts/piper_voice",
+                    "/tts/piper_language",
+                ] {
+                    if let Some(draft) = self.draft.data.pointer_mut(key) {
+                        *draft = self.cfg.data.pointer(key).unwrap().clone();
+                    }
+                }
+            }
+            for i in 0..2 {
+                self.route(i, ctx);
+            }
+        }
+    }
+    fn set_tts_voice(&mut self, voice: String, language: String, ctx: &Context) {
+        let provider = self.cfg.s("/tts/provider");
+        let (voice_path, language_path) = match provider {
+            "kokoro" => ("/tts/kokoro_voice", "/tts/kokoro_language"),
+            "piper" => ("/tts/piper_voice", "/tts/piper_language"),
+            _ => return,
+        };
+        let mut cfg = self.cfg.clone();
+        *cfg.data.pointer_mut(voice_path).unwrap() = voice.into();
+        *cfg.data.pointer_mut(language_path).unwrap() = language.into();
+        if self.save(cfg) {
+            self.vr_system_error.clear();
+            if self.page != Page::Live {
+                for key in [voice_path, language_path] {
+                    *self.draft.data.pointer_mut(key).unwrap() =
+                        self.cfg.data.pointer(key).unwrap().clone();
+                }
+            }
+            for i in 0..2 {
+                self.route(i, ctx);
+            }
         }
     }
     fn toggle_filter_option(&mut self, inbound: bool) {
@@ -694,6 +845,7 @@ impl Studio {
         }
     }
     fn finish_setup(&mut self, ctx: &Context) {
+        Self::select_installed_voice(&mut self.draft, self.lang);
         if let Err((n, e)) = Self::validate(&self.draft, self.lang, self.cable()) {
             self.error = e;
             self.page = Page::Setup(n);
@@ -930,9 +1082,12 @@ impl Studio {
                 && ui
                     .button(l.t("설정만 저장", "Save settings", "設定のみ保存", "仅保存设置"))
                     .clicked()
-                && self.save(self.draft.clone())
             {
-                self.page = Page::Live;
+                Self::select_installed_voice(&mut self.draft, self.lang);
+                if self.save(self.draft.clone()) {
+                    self.draft = self.cfg.clone();
+                    self.page = Page::Live;
+                }
             }
         });
     }
@@ -1232,11 +1387,25 @@ impl Studio {
                 ComboBox::from_id_salt("kokoro-language")
                     .selected_text(languages.iter()
                         .find(|(code, _)| *code == language.as_str())
-                        .map(|(_, name)| *name)
-                        .unwrap_or("Английский (США)"))
+                        .map(|(code, name)| {
+                            let installed = KOKORO_VOICES.iter().any(|voice| {
+                                voice.language_code == *code && local_tts::kokoro_voice_installed(voice.id)
+                            });
+                            format!("{} · {}", name, if installed { "✓ Скачан" } else { "↓ Не скачан" })
+                        })
+                        .unwrap_or_else(|| "Английский (США)".to_owned()))
                     .show_ui(ui, |ui| {
                         for (code, name) in &languages {
-                            ui.selectable_value(&mut language, (*code).to_owned(), *name);
+                            let installed = KOKORO_VOICES.iter().any(|voice| {
+                                voice.language_code == *code && local_tts::kokoro_voice_installed(voice.id)
+                            });
+                            let state = if installed {
+                                "✓ Скачан"
+                            } else {
+                                "↓ Не скачан"
+                            };
+                            let label = format!("{name} · {state}");
+                            ui.selectable_value(&mut language, (*code).to_owned(), label);
                         }
                     });
             });
@@ -1252,17 +1421,39 @@ impl Studio {
             ui.label(lang.t("Голос", "Voice", "", ""));
             ui.add_enabled_ui(!busy, |ui| {
                 ComboBox::from_id_salt("kokoro-voice")
-                    .selected_text(voices.iter()
-                        .find(|item| item.id == voice)
-                        .map(|item| if lang == Lang::Ru { item.voice_name_ru } else { item.voice_name })
-                        .unwrap_or("—"))
+                    .selected_text(
+                        voices
+                            .iter()
+                            .find(|item| item.id == voice)
+                            .map(|item| {
+                                let name = if lang == Lang::Ru {
+                                    item.voice_name_ru
+                                } else {
+                                    item.voice_name
+                                };
+                                let state = if local_tts::kokoro_voice_installed(item.id) {
+                                    "✓ Скачан"
+                                } else {
+                                    "↓ Не скачан"
+                                };
+                                format!("{name} · {state}")
+                            })
+                            .unwrap_or_else(|| "—".into()),
+                    )
                     .show_ui(ui, |ui| {
                         for item in &voices {
-                            ui.selectable_value(
-                                &mut voice,
-                                item.id.to_owned(),
-                                if lang == Lang::Ru { item.voice_name_ru } else { item.voice_name },
-                            );
+                            let name = if lang == Lang::Ru {
+                                item.voice_name_ru
+                            } else {
+                                item.voice_name
+                            };
+                            let state = if local_tts::kokoro_voice_installed(item.id) {
+                                "✓ Скачан"
+                            } else {
+                                "↓ Не скачан"
+                            };
+                            let label = format!("{name} · {state}");
+                            ui.selectable_value(&mut voice, item.id.to_owned(), label);
                         }
                     });
             });
@@ -1372,11 +1563,31 @@ impl Studio {
                 let selected_name = languages.get(&language)
                     .map(String::as_str)
                     .unwrap_or("—");
+                let selected_installed = self.piper_catalog.iter().any(|voice| {
+                    voice.language_code == language && local_tts::piper_voice_installed(voice)
+                });
                 ComboBox::from_id_salt("piper-language")
-                    .selected_text(selected_name)
+                    .selected_text(format!(
+                        "{} · {}",
+                        selected_name,
+                        if selected_installed {
+                            "✓ Скачан"
+                        } else {
+                            "↓ Не скачан"
+                        }
+                    ))
                     .show_ui(ui, |ui| {
                         for (code, name) in &languages {
-                            ui.selectable_value(&mut language, code.clone(), name);
+                            let installed = self.piper_catalog.iter().any(|voice| {
+                                voice.language_code == *code && local_tts::piper_voice_installed(voice)
+                            });
+                            let state = if installed {
+                                "✓ Скачан"
+                            } else {
+                                "↓ Не скачан"
+                            };
+                            let label = format!("{name} · {state}");
+                            ui.selectable_value(&mut language, code.clone(), label);
                         }
                     });
             });
@@ -1395,13 +1606,26 @@ impl Studio {
             ui.add_enabled_ui(!busy, |ui| {
                 let selected = available.iter()
                     .find(|voice| voice.id == voice_id)
-                    .map(|voice| voice.label(lang))
+                    .map(|voice| {
+                        let state = if local_tts::piper_voice_installed(voice) {
+                            "✓ Скачан"
+                        } else {
+                            "↓ Не скачан"
+                        };
+                        format!("{} · {state}", voice.label(lang))
+                    })
                     .unwrap_or_else(|| "—".into());
                 ComboBox::from_id_salt("piper-voice")
                     .selected_text(selected)
                     .show_ui(ui, |ui| {
                         for item in &available {
-                            ui.selectable_value(&mut voice_id, item.id.clone(), item.label(lang));
+                            let state = if local_tts::piper_voice_installed(item) {
+                                "✓ Скачан"
+                            } else {
+                                "↓ Не скачан"
+                            };
+                            let label = format!("{} · {state}", item.label(lang));
+                            ui.selectable_value(&mut voice_id, item.id.clone(), label);
                         }
                     });
             });
@@ -2063,6 +2287,19 @@ impl Studio {
             if mic != self.cfg.s("/outbound/mic_device") {
                 self.change_lane(0, "/outbound/mic_device", mic.into(), ctx);
             }
+            ui.horizontal(|ui| {
+                let label = if self.mic_muted {
+                    l.t("Включить микрофон", "Unmute microphone", "", "")
+                } else {
+                    l.t("Выключить микрофон", "Mute microphone", "", "")
+                };
+                if ui.button(label).clicked() {
+                    self.set_microphone_muted(!self.mic_muted);
+                }
+                if self.mic_muted {
+                    ui.colored_label(ALERT, l.t("Микрофон отключён", "Microphone muted", "", ""));
+                }
+            });
         }
         let p = Config::target_path(inbound);
         let mut current = self.cfg.s(p).to_owned();
@@ -2371,6 +2608,7 @@ impl Studio {
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         apply_scripts(ctx, Scripts::of(&self.cfg, self.lang));
+        let mut vr_install_changed = false;
         if let Some(rx) = &self.install_progress_rx {
             while let Ok(progress) = rx.try_recv() {
                 let now = Instant::now();
@@ -2388,7 +2626,11 @@ impl eframe::App for Studio {
                     }
                 }
                 self.install_progress = progress;
+                vr_install_changed = true;
             }
+        }
+        if vr_install_changed {
+            self.update_vr();
         }
         let install_result = self.install_rx.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(result) => Some(result),
@@ -2398,6 +2640,8 @@ impl eframe::App for Studio {
             Err(mpsc::TryRecvError::Empty) => None,
         });
         if let Some(result) = install_result {
+            let whisper_install = self.install_name.starts_with("Whisper");
+            let installed = result.is_ok();
             self.install_rx = None;
             self.install_progress_rx = None;
             self.install_started_at = None;
@@ -2412,6 +2656,13 @@ impl eframe::App for Studio {
                 ),
             };
             self.install_name.clear();
+            if whisper_install && installed && self.running {
+                for i in 0..2 {
+                    self.route(i, ctx);
+                }
+            } else {
+                self.update_vr();
+            }
         }
         if self.install_rx.is_some() {
             ctx.request_repaint_after(Duration::from_millis(120));
@@ -2437,6 +2688,20 @@ impl eframe::App for Studio {
                 }
 
                 Action::SpeechFilter(inbound) => self.toggle_filter_option(inbound),
+                Action::MicrophoneMute(muted) => self.set_microphone_muted(muted),
+                Action::SystemSetting { path, value } => {
+                    self.set_system_setting(path, value.into(), ctx);
+                }
+                Action::TtsVoice { voice, language } => {
+                    self.set_tts_voice(voice, language, ctx);
+                }
+                Action::InstallWhisper(backend) => {
+                    self.vr_system_error.clear();
+                    self.begin_whisper_install(
+                        crate::audio::local_whisper::Backend::from_setting(&backend),
+                    );
+                    self.update_vr();
+                }
                 Action::StartSession => {
                     if Self::validate(&self.cfg, self.lang, self.cable()).is_err() {
                         ctx.send_viewport_cmd(ViewportCommand::Visible(true));

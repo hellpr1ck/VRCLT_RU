@@ -523,6 +523,17 @@ pub(crate) fn frame_processor<'a>(
         if !lane.translating {
             return Ok(());
         }
+        if lane.microphone_muted() {
+            lane.input.clear();
+            preroll.clear();
+            startup_preroll.clear();
+            last_voice = None;
+            own_voice = None;
+            startup_buffering = false;
+            onset = speech::SpeechOnset::default();
+            *lane.last_voice.lock() = None;
+            return Ok(());
+        }
         if !lane.pipeline_ready.load(Ordering::Acquire) {
             // Keep a short rolling speech buffer while Whisper/TTS/Argos start.
             // That prevents the first sentence from disappearing during a cold start.

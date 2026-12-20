@@ -119,6 +119,13 @@ fn view() -> View {
         running: true,
         routes: [None, None],
         outputs: vec![],
+        mic_muted: false,
+        tts_voices: Vec::new(),
+        installing: false,
+        install_name: String::new(),
+        install_status: String::new(),
+        system_redirect: None,
+        system_error: String::new(),
     }
 }
 fn approx(a: [f32; 3], b: [f32; 3]) {
@@ -451,6 +458,13 @@ fn every_panel_label_draws_its_han_characters_with_one_font() {
             routes: [None, None],
             outputs: vec![],
             cable: crate::setup::Cable::Ready,
+            mic_muted: false,
+            tts_voices: Vec::new(),
+            installing: false,
+            install_name: String::new(),
+            install_status: String::new(),
+            system_redirect: None,
+            system_error: String::new(),
         };
         let mut labels = 0;
         for layout in [
@@ -529,6 +543,13 @@ fn export_headset_previews() -> Result<()> {
             routes: [None, None],
             outputs: vec![],
             cable: crate::setup::Cable::Ready,
+            mic_muted: false,
+            tts_voices: Vec::new(),
+            installing: false,
+            install_name: String::new(),
+            install_status: String::new(),
+            system_redirect: None,
+            system_error: String::new(),
         };
         let watch = wrist::Layout::build(&menu, &view, lang);
         let dash = dashboard::layout(&menu, &view, lang);

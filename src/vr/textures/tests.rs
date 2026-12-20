@@ -43,6 +43,13 @@ fn steamvr_repeated_wrist_and_caption_frames() -> Result<()> {
         running: true,
         routes: [None, None],
         outputs: vec![],
+        mic_muted: false,
+        tts_voices: Vec::new(),
+        installing: false,
+        install_name: String::new(),
+        install_status: String::new(),
+        system_redirect: None,
+        system_error: String::new(),
     };
     let layout = wrist::Layout::build(&Menu::default(), &view, Lang::Ru);
     let painter = Renderer::default();

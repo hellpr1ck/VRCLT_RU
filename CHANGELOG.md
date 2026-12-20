@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.2.5] - 2026-12-20
+
+- Add a microphone mute that stops outbound recognition without stopping audio capture or unloading warmed recognition and speech models.
+- Mark installed and missing Piper/Kokoro voices and languages in desktop selectors; automatically select an already-installed compatible voice when the translation target or local TTS engine changes.
+- Bound slow cloud translation fallbacks, Voice Kit requests, local speech synthesis and Argos startup; show the current recognition, translation and synthesis stage.
+- Add a VR System menu for recognition, translation and speech engines, installed voice selection and Whisper installation with progress.
+- Add microphone mute to both VR menus, remove the VRChat outbound text-only switch, keep incoming captions in Russian, and display live startup/error details in the headset.
+
+
 ## [2.2.4] - 2026-12-19
 
 - Upgrade local Whisper from the tiny to the multilingual base model for better recognition of similar-sounding words. Use beam search and available CPU threads for decoding.

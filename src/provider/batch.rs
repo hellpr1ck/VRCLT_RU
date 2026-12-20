@@ -314,20 +314,31 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
                 "Запуск Argos..."
             },
         );
-        match tokio::task::spawn_blocking(shared_argos_worker).await {
-            Ok(Ok(worker)) => {
+        match tokio::time::timeout(
+            Duration::from_secs(60),
+            tokio::task::spawn_blocking(shared_argos_worker),
+        )
+        .await
+        {
+            Ok(Ok(Ok(worker))) => {
                 *local_argos.lock() = Some(worker);
                 *lane.provider_status.lock() = String::new();
             }
-            Ok(Err(error)) => {
+            Ok(Ok(Err(error))) => {
                 *lane.provider_status.lock() = String::new();
                 *lane.issue.lock() = format!("Argos: {error:#}");
                 lane.phase(Phase::Stopped);
                 return;
             }
-            Err(error) => {
+            Ok(Err(error)) => {
                 *lane.provider_status.lock() = String::new();
                 *lane.issue.lock() = format!("Argos: {error}");
+                lane.phase(Phase::Stopped);
+                return;
+            }
+            Err(_) => {
+                *lane.provider_status.lock() = String::new();
+                *lane.issue.lock() = "Запуск Argos превысил лимит ожидания 60 секунд.".into();
                 lane.phase(Phase::Stopped);
                 return;
             }
@@ -362,6 +373,7 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
             if !worker_lane.alive() {
                 break;
             }
+            worker_lane.issue.lock().clear();
             worker_lane.phase(Phase::Connecting);
             match process_utterance(
                 &worker_client,
@@ -386,6 +398,7 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
                     worker_lane.finish();
                 }
             }
+            worker_lane.provider_status.lock().clear();
             worker_lane.phase(Phase::Listening);
         }
     });
@@ -399,6 +412,13 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
     lane.phase(Phase::Listening);
 
     while lane.alive() {
+        if lane.microphone_muted() {
+            lane.input.clear();
+            utterance.clear();
+            last_audio = Instant::now();
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            continue;
+        }
         let incoming = lane.input.drain();
         if !incoming.is_empty() {
             utterance.extend_from_slice(&incoming);
@@ -448,7 +468,24 @@ async fn process_utterance(
     local_whisper: Option<Arc<crate::audio::local_whisper::LocalWhisper>>,
     local_tts: Option<Arc<crate::audio::local_tts::LocalTts>>,
 ) -> Result<()> {
+    if lane.microphone_muted() {
+        return Ok(());
+    }
     let stt_provider = cfg.s("/stt/provider");
+    set_lane_status(
+        lane,
+        if stt_provider == "whisper" {
+            if cfg.s("/ui/lang") == "en" {
+                "Recognizing with local Whisper..."
+            } else {
+                "Распознавание Whisper..."
+            }
+        } else if cfg.s("/ui/lang") == "en" {
+            "Sending audio to Voice Kit..."
+        } else {
+            "Распознавание Voice Kit..."
+        },
+    );
     let whisper_result = if stt_provider == "whisper" {
         let whisper = local_whisper.context("Локальная модель Whisper не загружена")?;
         let result = whisper.transcribe(pcm16_wav(pcm, SAMPLE_RATE)).await?;
@@ -484,6 +521,7 @@ async fn process_utterance(
             let online = async {
                 let response = client
                     .post(format!("{VOICE_KIT}/v1/transcribe/sync"))
+                    .timeout(Duration::from_secs(22))
                     .header("X-Api-Key", voicekit_key)
                     .multipart(form)
                     .send()
@@ -531,6 +569,9 @@ async fn process_utterance(
         }
     };
 
+    if lane.microphone_muted() {
+        return Ok(());
+    }
     if original.is_empty() {
         return Ok(());
     }
@@ -551,15 +592,31 @@ async fn process_utterance(
         return Ok(());
     }
 
-    let translated = translate(
-        client,
-        cfg,
+    set_lane_status(
         lane,
-        &original,
-        &source_language,
-        target_language,
-        local_argos,
-    ).await?;
+        if cfg.s("/ui/lang") == "en" {
+            "Translating the recognized phrase..."
+        } else {
+            "Перевод распознанной фразы..."
+        },
+    );
+    let translated = tokio::time::timeout(
+        Duration::from_secs(45),
+        translate(
+            client,
+            cfg,
+            lane,
+            &original,
+            &source_language,
+            target_language,
+            local_argos,
+        ),
+    )
+    .await
+    .context("Обработка перевода превысила общий лимит ожидания 45 секунд")??;
+    if lane.microphone_muted() {
+        return Ok(());
+    }
     ensure!(!translated.trim().is_empty(), "Сервис перевода вернул пустой результат");
     ensure!(
         normalized_text(&original) != normalized_text(translated.trim()),
@@ -569,7 +626,33 @@ async fn process_utterance(
     lane.language_fragment(true, &original, "", &source_language);
     lane.language_fragment(false, translated.trim(), "", &source_language);
 
-    if speak {
+    if speak && !lane.microphone_muted() {
+        set_lane_status(
+            lane,
+            match cfg.s("/tts/provider") {
+                "kokoro" => {
+                    if cfg.s("/ui/lang") == "en" {
+                        "Synthesizing with Kokoro..."
+                    } else {
+                        "Озвучивание через Kokoro..."
+                    }
+                }
+                "piper" => {
+                    if cfg.s("/ui/lang") == "en" {
+                        "Synthesizing with Piper..."
+                    } else {
+                        "Озвучивание через Piper..."
+                    }
+                }
+                _ => {
+                    if cfg.s("/ui/lang") == "en" {
+                        "Requesting Voice Kit speech..."
+                    } else {
+                        "Запрос озвучки Voice Kit..."
+                    }
+                }
+            },
+        );
         let audio = match cfg.s("/tts/provider") {
             "voicekit" => synthesize_voicekit(
                 client,
@@ -579,13 +662,19 @@ async fn process_utterance(
                 target_language,
             ).await?,
             "kokoro" | "piper" => {
-                local_tts.as_ref()
-                    .context("Локальный TTS не был загружен при запуске сессии")?
-                    .synthesize(translated.trim()).await?
+                tokio::time::timeout(
+                    Duration::from_secs(25),
+                    local_tts
+                        .as_ref()
+                        .context("Локальный TTS не был загружен при запуске сессии")?
+                        .synthesize(translated.trim()),
+                )
+                .await
+                .context("Локальная озвучка превысила лимит ожидания 25 секунд")??
             }
             other => bail!("Неизвестный движок озвучки: {other}"),
         };
-        if !audio.is_empty() {
+        if !audio.is_empty() && !lane.microphone_muted() {
             lane.play(&audio);
         }
     }
@@ -726,7 +815,12 @@ async fn translate_local_argos_fallback(
     source: &str,
     target: &str,
 ) -> Result<String> {
-    let worker = session_argos_worker(session).await?;
+    let worker = tokio::time::timeout(
+        Duration::from_secs(20),
+        session_argos_worker(session),
+    )
+    .await
+    .context("Запуск резервного Argos превысил лимит ожидания 20 секунд")??;
     // "auto" is only used for incoming cloud-detected speech. The local backup
     // uses the configured default source language (English) for Argos RU/EN pairs.
     let local_source = if source.trim().eq_ignore_ascii_case("auto") {
@@ -734,7 +828,12 @@ async fn translate_local_argos_fallback(
     } else {
         source
     };
-    translate_argos(Some(worker), text, local_source, target).await
+    tokio::time::timeout(
+        Duration::from_secs(15),
+        translate_argos(Some(worker), text, local_source, target),
+    )
+    .await
+    .context("Перевод резервным Argos превысил лимит ожидания 15 секунд")?
 }
 
 async fn translate_libretranslate(
@@ -749,7 +848,7 @@ async fn translate_libretranslate(
     if from == to { return Ok(text.to_owned()); }
     let response = client
         .post(LIBRETRANSLATE)
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(12))
         .json(&json!({"q": text, "source": from, "target": to, "format": "text"}))
         .send()
         .await
@@ -772,7 +871,7 @@ async fn translate_google(
 
     let response = client
         .get(GOOGLE_TRANSLATE)
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(12))
         .header(
             "User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
@@ -859,6 +958,7 @@ async fn translate_mymemory(
     for piece in pieces {
         let response = client
             .get(MYMEMORY)
+            .timeout(Duration::from_secs(12))
             .query(&[("q", piece.as_str()), ("langpair", langpair.as_str())])
             .send()
             .await
@@ -897,6 +997,7 @@ async fn synthesize_voicekit(
     let voice = if voice.is_empty() { "preset_anna" } else { voice };
     let response = client
         .post(format!("{VOICE_KIT}/v1/synthesize"))
+        .timeout(Duration::from_secs(25))
         .header("X-Api-Key", key)
         .json(&json!({
             "text": text.chars().take(5000).collect::<String>(),

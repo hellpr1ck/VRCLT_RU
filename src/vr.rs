@@ -21,6 +21,7 @@ use menu::{Command, Menu};
 use openvr_sys as vr;
 use parking_lot::Mutex;
 pub use placement::Placement;
+pub(crate) use wrist::settings_page_for_issue;
 use placement::{Panel, Pose, Size};
 use std::{
     ffi::CString,
@@ -41,6 +42,14 @@ pub struct View {
     pub outputs: Vec<String>,
     pub routes: Routes,
     pub running: bool,
+    pub mic_muted: bool,
+    pub tts_voices: Vec<crate::audio::local_tts::InstalledVoice>,
+    pub installing: bool,
+    pub install_name: String,
+    pub install_status: String,
+    /// One-shot navigation request created by desktop validation before a route can start.
+    pub system_redirect: Option<usize>,
+    pub system_error: String,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum DisplayChange {
@@ -430,6 +439,9 @@ fn render(
         let mut last_wrist_alpha = 0.;
         let mut attached = None;
         let mut previous_view: Option<Arc<View>> = None;
+        let mut last_lane_status: Option<Vec<(crate::runtime::Phase, String, String, String)>> = None;
+        let mut last_startup_issue: Option<String> = None;
+        let mut last_system_redirect: Option<Option<usize>> = None;
         let mut health = Instant::now();
         let hz = sys.GetFloatTrackedDeviceProperty.unwrap()(
             0,
@@ -466,6 +478,47 @@ fn render(
             );
             if last_filter_status != Some(filter_status) {
                 last_filter_status = Some(filter_status);
+                menu.dirty = true;
+            }
+            if last_system_redirect != Some(view.system_redirect) {
+                last_system_redirect = Some(view.system_redirect);
+                if let Some(page) = view.system_redirect {
+                    menu.screen = wrist::Screen::System { page };
+                    menu.dashboard = wrist::Screen::System { page };
+                    menu.edit = None;
+                    menu.dirty = true;
+                }
+            }
+            let startup_issue = view.routes.iter().flatten().find_map(|lane| {
+                let issue = lane.issue.lock().clone();
+                (*lane.phase.lock() == crate::runtime::Phase::Stopped && !issue.is_empty())
+                    .then_some(issue)
+            });
+            if startup_issue != last_startup_issue {
+                last_startup_issue = startup_issue.clone();
+                if let Some(issue) = startup_issue {
+                    let page = wrist::settings_page_for_issue(&issue, c);
+                    menu.screen = wrist::Screen::System { page };
+                    menu.dashboard = wrist::Screen::System { page };
+                    menu.edit = None;
+                    menu.dirty = true;
+                }
+            }
+            let lane_status = view
+                .routes
+                .iter()
+                .flatten()
+                .map(|lane| {
+                    (
+                        *lane.phase.lock(),
+                        lane.issue.lock().clone(),
+                        lane.provider_status.lock().clone(),
+                        lane.audio_issue.lock().clone(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            if last_lane_status.as_ref() != Some(&lane_status) {
+                last_lane_status = Some(lane_status);
                 menu.dirty = true;
             }
             let view_changed = !previous_view

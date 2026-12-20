@@ -24,6 +24,10 @@ pub enum Command {
     Listen,
     Pick(String),
     More(i32),
+    MuteMicrophone,
+    SystemSetting { path: &'static str, value: &'static str },
+    TtsVoice { voice: String, language: String },
+    InstallWhisper(String),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MicStatus {
@@ -92,6 +96,16 @@ impl Menu {
             Command::Session => return Some(Action::StartSession),
             Command::Interface(code) => return Some(Action::Interface(code)),
             Command::SpeechFilter(inbound) => return Some(Action::SpeechFilter(inbound)),
+            Command::MuteMicrophone => return Some(Action::MicrophoneMute(!view.mic_muted)),
+            Command::SystemSetting { path, value } => {
+                return Some(Action::SystemSetting { path, value: value.to_owned() });
+            }
+            Command::TtsVoice { voice, language } => {
+                return Some(Action::TtsVoice { voice, language });
+            }
+            Command::InstallWhisper(backend) => {
+                return Some(Action::InstallWhisper(backend));
+            }
             Command::Target(inbound, code) => {
                 if crate::provider::supports_target(view.cfg.engine(inbound), &code) {
                     self.press(Command::Open(Screen::Live), view, dashboard);
@@ -197,6 +211,13 @@ mod tests {
             routes: [None, None],
             running: true,
             cable: Cable::Missing,
+            mic_muted: false,
+            tts_voices: Vec::new(),
+            installing: false,
+            install_name: String::new(),
+            install_status: String::new(),
+            system_redirect: None,
+            system_error: String::new(),
         };
         let mut menu = Menu::default();
         for state in [Cable::Missing, Cable::Inactive, Cable::Unknown] {
@@ -235,6 +256,13 @@ mod tests {
             running: true,
             routes: [None, None],
             outputs: vec![],
+            mic_muted: false,
+            tts_voices: Vec::new(),
+            installing: false,
+            install_name: String::new(),
+            install_status: String::new(),
+            system_redirect: None,
+            system_error: String::new(),
         };
         let mut menu = Menu {
             screen: Screen::Microphones,
