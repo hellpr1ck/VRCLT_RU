@@ -601,13 +601,14 @@ impl Studio {
         let installing = self.install_rx.is_some();
         let install_status = if installing {
             let progress = &self.install_progress;
+            let stage = install_stage_label(&progress.stage, self.lang);
             match progress.total {
                 Some(total) if total > 0 => format!(
                     "{} · {}%",
-                    progress.stage,
+                    stage,
                     (progress.downloaded.saturating_mul(100) / total).min(100)
                 ),
-                _ => progress.stage.clone(),
+                _ => stage,
             }
         } else {
             self.install_status.clone()
