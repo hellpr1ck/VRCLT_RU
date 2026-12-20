@@ -379,7 +379,8 @@ impl Layout {
             self.button(r(24, y, 672, 41), if selected { SOFT } else { PAPER }, Some(if selected { MINT } else { LINE }),
                 Command::TtsVoice { voice: voice.id.clone(), language: voice.language.clone() });
             if selected { self.icon(39, y + 10, 20, Icon::Check, MINT); }
-            self.label(r(72, y, 600, 41), format!("{}  ·  {}", voice.name, l.t("Скачан", "Downloaded", "", "")), 22, selected, TEXT);
+            let label = format!("{}  ·  {}", voice.name, l.t("Скачан", "Downloaded", "", ""));
+            self.label(r(72, y, 600, 41), &label, 22, selected, TEXT);
         }
     }
     fn voice(&mut self, v: &View, l: Lang, page: usize) {
@@ -965,4 +966,5 @@ mod tests {
             menu.press(Command::TtsVoice { voice: "af_heart".into(), language: "en-US".into() }, &v, false),
             Some(Action::TtsVoice { voice, language }) if voice == "af_heart" && language == "en-US"
         ));
-    }}
+    }
+}
