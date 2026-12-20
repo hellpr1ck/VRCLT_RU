@@ -463,6 +463,7 @@ fn every_panel_label_draws_its_han_characters_with_one_font() {
             install_name: String::new(),
             install_status: String::new(),
             system_redirect: None,
+            system_error: String::new(),
         };
         let mut labels = 0;
         for layout in [
@@ -547,6 +548,7 @@ fn export_headset_previews() -> Result<()> {
             install_name: String::new(),
             install_status: String::new(),
             system_redirect: None,
+            system_error: String::new(),
         };
         let watch = wrist::Layout::build(&menu, &view, lang);
         let dash = dashboard::layout(&menu, &view, lang);
