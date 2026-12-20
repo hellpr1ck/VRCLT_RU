@@ -42,6 +42,7 @@ pub struct Studio {
     checks: checkup::Checkup,
     osc_health: Arc<std::sync::atomic::AtomicU8>,
     running: bool,
+    mic_muted: bool,
     pending_volume: Option<(i32, Instant)>,
     rt: Runtime,
     routes: [Option<Route>; 2],
@@ -271,6 +272,7 @@ impl Studio {
             checks: Default::default(),
             osc_health: Default::default(),
             running: false,
+            mic_muted: false,
             pending_volume: None,
             rt,
             routes: [None, None],
@@ -605,6 +607,12 @@ impl Studio {
                 .each_ref()
                 .map(|r| r.as_ref().map(|r| r.lane.clone())),
             running: self.running,
+            mic_muted: self.mic_muted,
+            tts_voices: crate::audio::local_tts::installed_voices_for_language(
+                self.cfg.s("/tts/provider"),
+                self.cfg.s("/outbound/target_language"),
+                self.lang,
+            ),
         }
     }
     fn route(&mut self, i: usize, ctx: &Context) {
@@ -612,15 +620,15 @@ impl Studio {
         let inbound = i == 1;
         self.retire_route(i);
         let mut captions = None;
-        let cable = self.cable();
         if !inbound {
             if self.running
                 && self.cfg.b("/outbound/enabled")
-                && (self.cfg.b("/outbound/chatbox")
-                    || (self.cfg.s("/app/mode") == "vrchat" && cable.text_only(&self.cfg)))
+                && self.cfg.b("/outbound/chatbox")
             {
                 let mut chat_cfg = self.cfg.clone();
-                chat_cfg.data["outbound"]["text_only"] = cable.text_only(&self.cfg).into();
+                let text_only = self.cfg.s("/app/mode") != "vrchat"
+                    && self.cfg.b("/outbound/text_only");
+                chat_cfg.data["outbound"]["text_only"] = text_only.into();
                 let chat = self
                     .chatbox
                     .get_or_insert_with(|| osc::Chatbox::start(self.rt.handle(), &chat_cfg));
@@ -643,6 +651,7 @@ impl Studio {
                 self.echo.clone(),
                 captions,
                 self.provider_override.clone(),
+                self.mic_muted,
             ));
         }
         self.update_vr();
@@ -660,13 +669,99 @@ impl Studio {
             }
             *v = value;
         }
+        if path == "/outbound/target_language"
+            && let Some(language) = value.as_str()
+            && !language.eq_ignore_ascii_case("ru")
+            && matches!(cfg.s("/tts/provider"), "kokoro" | "piper")
+        {
+            let provider = cfg.s("/tts/provider").to_owned();
+            let voice_path = if provider == "kokoro" {
+                "/tts/kokoro_voice"
+            } else {
+                "/tts/piper_voice"
+            };
+            let current_voice = cfg.s(voice_path);
+            let available = crate::audio::local_tts::installed_voices_for_language(
+                &provider,
+                language,
+                self.lang,
+            );
+            if !available.iter().any(|voice| voice.id == current_voice)
+                && let Some(voice) = available.first()
+            {
+                *cfg.data.pointer_mut(voice_path).unwrap() = voice.id.clone().into();
+                let language_path = if provider == "kokoro" {
+                    "/tts/kokoro_language"
+                } else {
+                    "/tts/piper_language"
+                };
+                *cfg.data.pointer_mut(language_path).unwrap() = voice.language.clone().into();
+            }
+        }
+        if self.save(cfg) {
+            if self.page != Page::Live {
+                if let Some(draft) = self.draft.data.pointer_mut(path) {
+                    *draft = self.cfg.data.pointer(path).unwrap().clone();
+                }
+                for key in ["/tts/kokoro_voice", "/tts/kokoro_language", "/tts/piper_voice", "/tts/piper_language"] {
+                    if let Some(draft) = self.draft.data.pointer_mut(key) {
+                        *draft = self.cfg.data.pointer(key).unwrap().clone();
+                    }
+                }
+            }
+            self.route(i, ctx);
+        }
+    }
+    fn set_microphone_muted(&mut self, muted: bool) {
+        if self.mic_muted == muted {
+            return;
+        }
+        self.mic_muted = muted;
+        if let Some(route) = &self.routes[0] {
+            route.lane.set_microphone_muted(muted);
+        }
+        self.update_vr();
+    }
+    fn set_system_setting(&mut self, path: &'static str, value: serde_json::Value, ctx: &Context) {
+        let mut cfg = self.cfg.clone();
+        let Some(current) = cfg.data.pointer_mut(path) else {
+            return;
+        };
+        if *current == value {
+            return;
+        }
+        *current = value;
         if self.save(cfg) {
             if self.page != Page::Live {
                 if let Some(draft) = self.draft.data.pointer_mut(path) {
                     *draft = self.cfg.data.pointer(path).unwrap().clone();
                 }
             }
-            self.route(i, ctx);
+            for i in 0..2 {
+                self.route(i, ctx);
+            }
+        }
+    }
+    fn set_tts_voice(&mut self, voice: String, language: String, ctx: &Context) {
+        let provider = self.cfg.s("/tts/provider");
+        let (voice_path, language_path) = match provider {
+            "kokoro" => ("/tts/kokoro_voice", "/tts/kokoro_language"),
+            "piper" => ("/tts/piper_voice", "/tts/piper_language"),
+            _ => return,
+        };
+        let mut cfg = self.cfg.clone();
+        *cfg.data.pointer_mut(voice_path).unwrap() = voice.into();
+        *cfg.data.pointer_mut(language_path).unwrap() = language.into();
+        if self.save(cfg) {
+            if self.page != Page::Live {
+                for key in [voice_path, language_path] {
+                    *self.draft.data.pointer_mut(key).unwrap() =
+                        self.cfg.data.pointer(key).unwrap().clone();
+                }
+            }
+            for i in 0..2 {
+                self.route(i, ctx);
+            }
         }
     }
     fn toggle_filter_option(&mut self, inbound: bool) {
@@ -2063,6 +2158,19 @@ impl Studio {
             if mic != self.cfg.s("/outbound/mic_device") {
                 self.change_lane(0, "/outbound/mic_device", mic.into(), ctx);
             }
+            ui.horizontal(|ui| {
+                let label = if self.mic_muted {
+                    l.t("Включить микрофон", "Unmute microphone", "", "")
+                } else {
+                    l.t("Выключить микрофон", "Mute microphone", "", "")
+                };
+                if ui.button(label).clicked() {
+                    self.set_microphone_muted(!self.mic_muted);
+                }
+                if self.mic_muted {
+                    ui.colored_label(ALERT, l.t("Микрофон отключён", "Microphone muted", "", ""));
+                }
+            });
         }
         let p = Config::target_path(inbound);
         let mut current = self.cfg.s(p).to_owned();
@@ -2437,6 +2545,13 @@ impl eframe::App for Studio {
                 }
 
                 Action::SpeechFilter(inbound) => self.toggle_filter_option(inbound),
+                Action::MicrophoneMute(muted) => self.set_microphone_muted(muted),
+                Action::SystemSetting { path, value } => {
+                    self.set_system_setting(path, value.into(), ctx);
+                }
+                Action::TtsVoice { voice, language } => {
+                    self.set_tts_voice(voice, language, ctx);
+                }
                 Action::StartSession => {
                     if Self::validate(&self.cfg, self.lang, self.cable()).is_err() {
                         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
