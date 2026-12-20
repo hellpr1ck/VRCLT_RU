@@ -761,12 +761,25 @@ impl Layout {
 }
 
 
-pub(super) fn settings_page_for_issue(issue: &str) -> usize {
+pub(super) fn settings_page_for_issue(issue: &str, cfg: &Config) -> usize {
     let issue = issue.to_ascii_lowercase();
     if issue.contains("whisper") {
         0
-    } else if issue.contains("tts") || issue.contains("kokoro") || issue.contains("piper") || issue.contains("голос") || issue.contains("озвуч") {
+    } else if issue.contains("tts")
+        || issue.contains("kokoro")
+        || issue.contains("piper")
+        || issue.contains("голос")
+        || issue.contains("озвуч")
+    {
         2
+    } else if issue.contains("voice kit") {
+        if cfg.s("/stt/provider") == "voicekit" {
+            0
+        } else if cfg.s("/tts/provider") == "voicekit" {
+            2
+        } else {
+            1
+        }
     } else {
         1
     }
@@ -776,7 +789,7 @@ pub(super) fn live_status(v: &View, l: Lang) -> (String, Option<usize>) {
     for lane in v.routes.iter().flatten() {
         let issue = lane.issue.lock().clone();
         if !issue.is_empty() {
-            return (format!("{} {}", l.t("Ошибка:", "Error:", "", ""), issue), Some(settings_page_for_issue(&issue)));
+            return (format!("{} {}", l.t("Ошибка:", "Error:", "", ""), issue), Some(settings_page_for_issue(&issue, &v.cfg)));
         }
         let audio = lane.audio_issue.lock().clone();
         if !audio.is_empty() {
