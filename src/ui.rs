@@ -387,10 +387,44 @@ impl Studio {
             self.update_vr();
         }
     }
-    fn save(&mut self, c: Config) -> bool {
+    fn select_installed_voice(cfg: &mut Config, lang: Lang) {
+        let provider = cfg.s("/tts/provider").to_owned();
+        if !matches!(provider.as_str(), "kokoro" | "piper") {
+            return;
+        }
+        let target = cfg.s("/outbound/target_language").to_owned();
+        if target.is_empty() || target.eq_ignore_ascii_case("ru") {
+            return;
+        }
+        let voice_path = if provider == "kokoro" {
+            "/tts/kokoro_voice"
+        } else {
+            "/tts/piper_voice"
+        };
+        let language_path = if provider == "kokoro" {
+            "/tts/kokoro_language"
+        } else {
+            "/tts/piper_language"
+        };
+        let current_voice = cfg.s(voice_path).to_owned();
+        let available = crate::audio::local_tts::installed_voices_for_language(
+            &provider,
+            &target,
+            lang,
+        );
+        if !available.iter().any(|voice| voice.id == current_voice)
+            && let Some(voice) = available.first()
+        {
+            *cfg.data.pointer_mut(voice_path).unwrap() = voice.id.clone().into();
+            *cfg.data.pointer_mut(language_path).unwrap() = voice.language.clone().into();
+        }
+    }
+
+    fn save(&mut self, mut c: Config) -> bool {
         if self.load_error {
             return false;
         }
+        Self::select_installed_voice(&mut c, self.lang);
         let translation_provider_changed =
             c.s("/translation/provider") != self.cfg.s("/translation/provider");
         match c.save(&self.path) {
@@ -452,10 +486,11 @@ impl Studio {
             let target_base = target_language_normalized
                 .split(['-', '_']).next().unwrap_or("");
             // Russian TTS is deliberately not offered by local Kokoro/Piper.
+            let text_only = c.s("/app/mode") != "vrchat" && c.b("/outbound/text_only");
             let speaks = (if inbound {
                 c.b("/inbound/play_audio")
             } else {
-                !c.b("/outbound/text_only") && c.b("/outbound/voice_output")
+                !text_only && c.b("/outbound/voice_output")
             }) && target_base != "ru";
             let stt = c.s("/stt/provider");
             voicekit_required |= stt == "voicekit"
@@ -687,35 +722,6 @@ impl Studio {
             }
             *v = value.clone();
         }
-        if path == "/outbound/target_language"
-            && let Some(language) = value.as_str()
-            && !language.eq_ignore_ascii_case("ru")
-            && matches!(cfg.s("/tts/provider"), "kokoro" | "piper")
-        {
-            let provider = cfg.s("/tts/provider").to_owned();
-            let voice_path = if provider == "kokoro" {
-                "/tts/kokoro_voice"
-            } else {
-                "/tts/piper_voice"
-            };
-            let current_voice = cfg.s(voice_path);
-            let available = crate::audio::local_tts::installed_voices_for_language(
-                &provider,
-                language,
-                self.lang,
-            );
-            if !available.iter().any(|voice| voice.id == current_voice)
-                && let Some(voice) = available.first()
-            {
-                *cfg.data.pointer_mut(voice_path).unwrap() = voice.id.clone().into();
-                let language_path = if provider == "kokoro" {
-                    "/tts/kokoro_language"
-                } else {
-                    "/tts/piper_language"
-                };
-                *cfg.data.pointer_mut(language_path).unwrap() = voice.language.clone().into();
-            }
-        }
         if self.save(cfg) {
             if self.page != Page::Live {
                 if let Some(draft) = self.draft.data.pointer_mut(path) {
@@ -754,36 +760,6 @@ impl Studio {
             return;
         }
         *current = value;
-        if path == "/tts/provider" {
-            let provider = cfg.s("/tts/provider").to_owned();
-            let target = cfg.s("/outbound/target_language").to_owned();
-            if matches!(provider.as_str(), "kokoro" | "piper")
-                && !target.eq_ignore_ascii_case("ru")
-            {
-                let voice_path = if provider == "kokoro" {
-                    "/tts/kokoro_voice"
-                } else {
-                    "/tts/piper_voice"
-                };
-                let language_path = if provider == "kokoro" {
-                    "/tts/kokoro_language"
-                } else {
-                    "/tts/piper_language"
-                };
-                let current_voice = cfg.s(voice_path);
-                let available = crate::audio::local_tts::installed_voices_for_language(
-                    &provider,
-                    &target,
-                    self.lang,
-                );
-                if !available.iter().any(|voice| voice.id == current_voice)
-                    && let Some(voice) = available.first()
-                {
-                    *cfg.data.pointer_mut(voice_path).unwrap() = voice.id.clone().into();
-                    *cfg.data.pointer_mut(language_path).unwrap() = voice.language.clone().into();
-                }
-            }
-        }
         if self.save(cfg) {
             if self.page != Page::Live {
                 for key in [
@@ -850,6 +826,7 @@ impl Studio {
         }
     }
     fn finish_setup(&mut self, ctx: &Context) {
+        Self::select_installed_voice(&mut self.draft, self.lang);
         if let Err((n, e)) = Self::validate(&self.draft, self.lang, self.cable()) {
             self.error = e;
             self.page = Page::Setup(n);
@@ -1086,9 +1063,12 @@ impl Studio {
                 && ui
                     .button(l.t("설정만 저장", "Save settings", "設定のみ保存", "仅保存设置"))
                     .clicked()
-                && self.save(self.draft.clone())
             {
-                self.page = Page::Live;
+                Self::select_installed_voice(&mut self.draft, self.lang);
+                if self.save(self.draft.clone()) {
+                    self.draft = self.cfg.clone();
+                    self.page = Page::Live;
+                }
             }
         });
     }
