@@ -103,9 +103,9 @@ impl Layout {
             if v.mic_muted { ALERT } else { SKY },
         );
         let live = matches!(screen, Screen::Live | Screen::Languages { .. });
-        for (i, id, dest, active, x, width) in [
-            (0, Icon::Talk, Screen::Live, live, 84, 292),
-            (1, Icon::Settings, Screen::Settings, !live, 384, 312),
+        for (id, dest, active, x, width) in [
+            (Icon::Talk, Screen::Live, live, 84, 292),
+            (Icon::Settings, Screen::Settings, !live, 384, 312),
         ] {
             self.button(
                 r(x, 407, width, 54),
