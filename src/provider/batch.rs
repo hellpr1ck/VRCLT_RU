@@ -399,6 +399,13 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
     lane.phase(Phase::Listening);
 
     while lane.alive() {
+        if lane.microphone_muted() {
+            lane.input.clear();
+            utterance.clear();
+            last_audio = Instant::now();
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            continue;
+        }
         let incoming = lane.input.drain();
         if !incoming.is_empty() {
             utterance.extend_from_slice(&incoming);
