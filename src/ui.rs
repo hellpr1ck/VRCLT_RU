@@ -660,8 +660,9 @@ impl Studio {
         };
         crate::vr::View {
             cfg: self.cfg.clone(),
-            cable: self.cable(),
             outputs: self.devices.outputs.clone(),
+            past_captions: self.past_captions.clone(),
+            conversation_cleared_at: self.conversation_cleared_at,
             routes: self
                 .routes
                 .each_ref()
@@ -780,7 +781,7 @@ impl Studio {
         painter.rect_stroke(
             rect,
             7.,
-            Stroke::new(1., border),
+            Stroke::new(1_f32, border),
             StrokeKind::Outside,
         );
 
@@ -800,20 +801,20 @@ impl Studio {
             pos2(center.x + 8., center.y - 1.),
         ];
         for segment in arc.windows(2) {
-            painter.line_segment([segment[0], segment[1]], Stroke::new(1.8, icon));
+            painter.line_segment([segment[0], segment[1]], Stroke::new(1.8_f32, icon));
         }
         painter.line_segment(
             [pos2(center.x, center.y + 7.), pos2(center.x, center.y + 10.)],
-            Stroke::new(1.8, icon),
+            Stroke::new(1.8_f32, icon),
         );
         painter.line_segment(
             [pos2(center.x - 4., center.y + 10.), pos2(center.x + 4., center.y + 10.)],
-            Stroke::new(1.8, icon),
+            Stroke::new(1.8_f32, icon),
         );
         if muted {
             painter.line_segment(
                 [pos2(center.x - 10., center.y - 10.), pos2(center.x + 10., center.y + 10.)],
-                Stroke::new(2.2, ALERT),
+                Stroke::new(2.2_f32, ALERT),
             );
         }
 
@@ -2220,38 +2221,17 @@ impl Studio {
                 self.update_vr();
             }
         }
-        let mut lines = Vec::new();
-        for (i, route) in self.routes.iter().enumerate() {
-            let mut remaining = 20;
-            let mut append = |at, cap: &Caption, partial| {
-                if self
-                    .conversation_cleared_at
-                    .is_some_and(|cutoff| at <= cutoff)
-                {
-                    return;
-                }
-                lines.push((
-                    at,
-                    crate::captions::Row::new(cap, l, show_source, partial, i == 0),
-                ))
-            };
-            if let Some(route) = route {
-                let t = route.lane.captions.lock();
-                for line in t.history.iter().rev().take(20) {
-                    append(line.started, &line.caption, false);
-                    remaining -= 1;
-                }
-                for p in &t.pending {
-                    if !p.displayed.text.is_empty() || !p.displayed.source.is_empty() {
-                        append(p.started, &p.displayed, true);
-                    }
-                }
-            }
-            for (at, cap) in self.past_captions[i].iter().rev().take(remaining) {
-                append(*at, cap, false);
-            }
-        }
-        lines.sort_by_key(|line| line.0);
+        let routes = self
+            .routes
+            .each_ref()
+            .map(|route| route.as_ref().map(|route| route.lane.clone()));
+        let lines = crate::captions::conversation(
+            &routes,
+            &self.past_captions,
+            self.conversation_cleared_at,
+            l,
+            show_source,
+        );
         subtitles::history(ui, &lines, l, self.running, console_font as f32);
         if self.running {
             ctx.request_repaint_after(Duration::from_millis(120));
