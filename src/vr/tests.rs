@@ -119,6 +119,8 @@ fn view() -> View {
         running: true,
         routes: [None, None],
         outputs: vec![],
+        mic_muted: false,
+        tts_voices: Vec::new(),
     }
 }
 fn approx(a: [f32; 3], b: [f32; 3]) {
