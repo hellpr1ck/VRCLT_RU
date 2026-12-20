@@ -271,9 +271,19 @@ impl Layout {
             );
             self.center(r(x + 5, 92, 206, 48), label, 22, true, if selected { TEXT } else { MUTE });
         }
+        let (route_status, route_error) = live_status(v, l);
+        let heading = match page.min(2) {
+            0 => l.t("Распознавание речи", "Speech recognition", "", ""),
+            1 => l.t("Сервис перевода", "Translation service", "", ""),
+            _ => l.t("Движок озвучки", "Speech engine", "", ""),
+        };
+        if route_error.is_some() {
+            self.label(r(27, 151, 660, 36), &route_status, 17, false, ALERT);
+        } else {
+            self.label(r(27, 151, 660, 36), heading, 25, true, TEXT);
+        }
         match page.min(2) {
             0 => {
-                self.label(r(27, 151, 660, 36), l.t("Распознавание речи", "Speech recognition", "", ""), 25, true, TEXT);
                 for (i, (provider, label)) in [
                     ("voicekit", "Voice Kit · облако"),
                     ("whisper", "Whisper · локально"),
@@ -289,16 +299,16 @@ impl Layout {
                     let installed = crate::audio::local_whisper::LocalWhisper::is_installed(
                         crate::audio::local_whisper::Backend::from_setting(backend)
                     ).unwrap_or(false);
-                    self.label(r(27, 274, 660, 30),
+                    self.label(r(27, 256, 660, 26),
                         if installed { l.t("Whisper установлен", "Whisper is installed", "", "") }
                         else { l.t("Whisper не установлен", "Whisper is not installed", "", "") },
                         20, false, if installed { MINT } else { MUTE });
                     for (i, (value, label)) in [("cpu", "CPU"), ("cuda", "CUDA / GPU")].into_iter().enumerate() {
                         let x = 24 + i as i32 * 344;
                         let selected = backend == value;
-                        self.button(r(x, 313, 328, 58), if selected { SOFT } else { PAPER }, Some(if selected { SKY } else { LINE }),
+                        self.button(r(x, 290, 328, 50), if selected { SOFT } else { PAPER }, Some(if selected { SKY } else { LINE }),
                             Command::SystemSetting { path: "/stt/whisper_backend", value });
-                        self.center(r(x + 8, 313, 312, 58), label, 24, true, if selected { TEXT } else { MUTE });
+                        self.center(r(x + 8, 290, 312, 50), label, 24, true, if selected { TEXT } else { MUTE });
                     }
                     if v.installing {
                         let status = if v.install_name.starts_with("Whisper") {
@@ -306,10 +316,10 @@ impl Layout {
                         } else {
                             l.t("Уже выполняется другая установка.", "Another installation is already running.", "", "")
                         };
-                        self.label(r(27, 375, 660, 28), status, 17, false, MINT);
+                        self.label(r(27, 348, 660, 28), status, 17, false, MINT);
                     } else if !v.install_status.is_empty() && v.install_name.is_empty() {
                         self.label(
-                            r(27, 374, 660, 31),
+                            r(27, 348, 660, 28),
                             &v.install_status,
                             16,
                             false,
@@ -317,13 +327,13 @@ impl Layout {
                         );
                     } else if !installed {
                         self.button(
-                            r(24, 410, 672, 44),
+                            r(24, 344, 672, 42),
                             SOFT,
                             Some(SKY),
                             Command::InstallWhisper(backend.to_owned()),
                         );
                         self.center(
-                            r(32, 410, 656, 44),
+                            r(32, 344, 656, 42),
                             l.t("Установить Whisper", "Install Whisper", "", ""),
                             23,
                             true,
@@ -337,7 +347,6 @@ impl Layout {
                 }
             }
             1 => {
-                self.label(r(27, 151, 660, 36), l.t("Сервис перевода", "Translation service", "", ""), 25, true, TEXT);
                 for (i, (provider, label)) in [
                     ("google", "Google Translate"),
                     ("mymemory", "MyMemory"),
@@ -353,7 +362,6 @@ impl Layout {
                 }
             }
             _ => {
-                self.label(r(27, 151, 660, 36), l.t("Движок озвучки", "Speech engine", "", ""), 25, true, TEXT);
                 for (i, (provider, label)) in [
                     ("voicekit", "Voice Kit"),
                     ("kokoro", "Kokoro · local"),
@@ -383,10 +391,6 @@ impl Layout {
                         20, false, MUTE);
                 }
             }
-        }
-        let (status, error_page) = live_status(v, l);
-        if error_page.is_some() {
-            self.label(r(27, 456, 660, 22), &status, 14, false, ALERT);
         }
     }
     fn voices(&mut self, v: &View, l: Lang, page: usize) {
