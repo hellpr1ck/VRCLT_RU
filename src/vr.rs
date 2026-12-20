@@ -41,6 +41,8 @@ pub struct View {
     pub outputs: Vec<String>,
     pub routes: Routes,
     pub running: bool,
+    pub mic_muted: bool,
+    pub tts_voices: Vec<crate::audio::local_tts::InstalledVoice>,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum DisplayChange {
