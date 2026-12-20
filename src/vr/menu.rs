@@ -216,6 +216,7 @@ mod tests {
             installing: false,
             install_name: String::new(),
             install_status: String::new(),
+            system_redirect: None,
         };
         let mut menu = Menu::default();
         for state in [Cable::Missing, Cable::Inactive, Cable::Unknown] {
@@ -259,6 +260,7 @@ mod tests {
             installing: false,
             install_name: String::new(),
             install_status: String::new(),
+            system_redirect: None,
         };
         let mut menu = Menu {
             screen: Screen::Microphones,
