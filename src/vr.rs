@@ -480,8 +480,8 @@ fn render(
             if last_system_redirect != Some(view.system_redirect) {
                 last_system_redirect = Some(view.system_redirect);
                 if let Some(page) = view.system_redirect {
-                    menu.screen = Screen::System { page };
-                    menu.dashboard = Screen::System { page };
+                    menu.screen = wrist::Screen::System { page };
+                    menu.dashboard = wrist::Screen::System { page };
                     menu.edit = None;
                     menu.dirty = true;
                 }
