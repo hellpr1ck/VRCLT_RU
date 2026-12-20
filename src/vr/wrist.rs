@@ -712,16 +712,16 @@ impl Layout {
         min: bool,
         max: bool,
     ) {
-        self.surface(r(x, 99, 328, 130), 12, PAPER, Some(LINE), None);
-        self.label(r(x + 16, 108, 295, 39), label, 24, false, MUTE);
-        self.icon_button(r(x + 13, 156, 65, 57), Icon::Minus, (!min).then_some(minus));
-        self.center(r(x + 81, 152, 166, 64), &val, 37, true, TEXT);
-        self.icon_button(r(x + 250, 156, 65, 57), Icon::Plus, (!max).then_some(plus));
+        self.surface(r(x, 99, 328, 118), 12, PAPER, Some(LINE), None);
+        self.label(r(x + 16, 105, 295, 34), label, 24, false, MUTE);
+        self.icon_button(r(x + 13, 145, 65, 57), Icon::Minus, (!min).then_some(minus));
+        self.center(r(x + 81, 141, 166, 64), &val, 37, true, TEXT);
+        self.icon_button(r(x + 250, 145, 65, 57), Icon::Plus, (!max).then_some(plus));
     }
     fn switch_line(&mut self, y: i32, label: &str, on: bool, cmd: Command) {
-        self.button(r(24, y, 672, 60), PAPER, Some(LINE), cmd);
-        self.label(r(44, y + 2, 545, 56), label, 28, true, TEXT);
-        self.toggle(621, y + 15, on, SKY);
+        self.button(r(24, y, 672, 52), PAPER, Some(LINE), cmd);
+        self.label(r(44, y + 2, 545, 48), label, 27, true, TEXT);
+        self.toggle(621, y + 11, on, SKY);
     }
     fn captions(&mut self, v: &View, l: Lang, dialogue: &[crate::captions::Row]) {
         let c = &v.cfg;
@@ -746,14 +746,14 @@ impl Layout {
             width >= 1.6,
         );
         self.switch_line(
-            243,
+            224,
             l.t("원문 표시", "Show original text", "原文を表示", "显示原文"),
             c.b("/overlay/show_source"),
             Command::Original,
         );
-        self.surface(r(24, 311, 672, 80), 12, INK, Some(LINE), None);
+        self.surface(r(24, 284, 672, 107), 12, INK, Some(LINE), None);
         self.label(
-            r(40, 313, 640, 20),
+            r(40, 287, 640, 20),
             l.t("Последние реплики", "Recent conversation", "最近の会話", "最近对话"),
             17,
             true,
@@ -761,7 +761,7 @@ impl Layout {
         );
         if dialogue.is_empty() {
             self.label(
-                r(40, 336, 640, 48),
+                r(40, 309, 640, 76),
                 l.t(
                     "Здесь появятся оригинал и перевод диалога.",
                     "Original speech and translations will appear here.",
@@ -773,7 +773,7 @@ impl Layout {
                 MUTE,
             );
         } else {
-            self.transcript(r(40, 335, 640, 52), dialogue, 13);
+            self.transcript(r(40, 309, 640, 76), dialogue, 13);
         }
     }
     fn placement(&mut self, m: &Menu, v: &View, l: Lang) {
