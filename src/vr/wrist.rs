@@ -219,7 +219,7 @@ impl Layout {
         } else {
             self.surface(r(380, 365, 304, 26), 8, INK, Some(LINE), None);
         }
-        self.label(r(389, 365, 286, 26), status, 16, false, if error_page.is_some() { ALERT } else { MUTE });
+        self.label(r(389, 365, 286, 26), &status, 16, false, if error_page.is_some() { ALERT } else { MUTE });
     }
     fn settings(&mut self, l: Lang) {
         for (i, (id, label, screen, color)) in [
@@ -852,6 +852,8 @@ mod tests {
             routes: [None, None],
             outputs: vec![],
             running: true,
+            mic_muted: false,
+            tts_voices: Vec::new(),
         }
     }
     #[test]
@@ -867,6 +869,8 @@ mod tests {
                 Screen::Microphones,
                 Screen::Interface,
                 Screen::Voice { page: 0 },
+                Screen::System { page: 0 },
+                Screen::Voices { page: 0 },
                 Screen::Languages {
                     inbound: true,
                     page: 0,
@@ -932,54 +936,33 @@ mod tests {
         }
     }
     #[test]
-    fn console_mode_target_picker_and_settings_dispatch() {
+    fn console_has_mute_russian_captions_and_system_settings_dispatch() {
         let mut menu = Menu::default();
-        let mut v = view();
-        v.cfg.data["provider"] = "voicekit".into();
+        let v = view();
         let layout = Layout::build(&menu, &v, Lang::Ru);
-        let at = |x: f32, y: f32| {
-            layout
-                .hit(x / WIDTH as f32, 1. - y / HEIGHT as f32)
-                .cloned()
+        let at = |layout: &Layout, x: f32, y: f32| {
+            layout.hit(x / WIDTH as f32, 1. - y / HEIGHT as f32).cloned()
         };
-        assert!(at(360., 206.).is_none());
-        assert_eq!(at(120., 206.), Some(Command::Lane(0)));
-        assert_eq!(at(480., 206.), Some(Command::Lane(1)));
+        assert_eq!(at(&layout, 120., 140.), Some(Command::Lane(0)));
+        assert_eq!(at(&layout, 480., 140.), Some(Command::Lane(1)));
+        assert!(at(&layout, 550., 292.).is_none(), "incoming Russian captions must not open a language picker");
         assert!(matches!(
-            menu.press(at(568., 125.).unwrap(), &v, false),
-            Some(Action::TextOnly(true))
+            menu.press(at(&layout, 188., 378.).unwrap(), &v, false),
+            Some(Action::MicrophoneMute(true))
         ));
         assert!(matches!(
-            menu.press(at(604., 47.).unwrap(), &v, false),
+            menu.press(at(&layout, 604., 47.).unwrap(), &v, false),
             Some(Action::StartSession)
         ));
-        menu.press(at(550., 292.).unwrap(), &v, false);
-        assert!(matches!(
-            menu.screen,
-            Screen::Languages { inbound: true, .. }
-        ));
-        let list = available(&v, true);
-        assert!(
-            list.iter()
-                .all(|code| crate::provider::supports_target("voicekit", code))
-        );
-        let picker = Layout::build(&menu, &v, Lang::Ru);
-        let cmd = picker
-            .hit(100. / WIDTH as f32, 1. - 185. / HEIGHT as f32)
-            .unwrap()
-            .clone();
-        assert!(
-            matches!(menu.press(cmd,&v,false),Some(Action::SubtitleLanguage(code)) if code==list[0])
-        );
-        assert_eq!(menu.screen, Screen::Live);
-        menu.press(Command::Open(Screen::Placement), &v, false);
-        menu.press(Command::Edit(Panel::Captions), &v, false);
-        assert_eq!(menu.edit, Some(Panel::Captions));
         menu.press(Command::Open(Screen::Settings), &v, false);
-        assert!(menu.edit.is_none());
+        menu.press(Command::Open(Screen::System { page: 0 }), &v, false);
+        assert!(matches!(menu.screen, Screen::System { page: 0 }));
         assert!(matches!(
-            menu.press(Command::Interface("ja"), &v, false),
-            Some(Action::Interface("ja"))
+            menu.press(Command::SystemSetting { path: "/stt/provider", value: "whisper" }, &v, false),
+            Some(Action::SystemSetting { path: "/stt/provider", value }) if value == "whisper"
         ));
-    }
-}
+        assert!(matches!(
+            menu.press(Command::TtsVoice { voice: "af_heart".into(), language: "en-US".into() }, &v, false),
+            Some(Action::TtsVoice { voice, language }) if voice == "af_heart" && language == "en-US"
+        ));
+    }}
