@@ -21,6 +21,7 @@ use menu::{Command, Menu};
 use openvr_sys as vr;
 use parking_lot::Mutex;
 pub use placement::Placement;
+pub(crate) use wrist::settings_page_for_issue;
 use placement::{Panel, Pose, Size};
 use std::{
     ffi::CString,
