@@ -912,6 +912,17 @@ mod tests {
         }
     }
     #[test]
+    fn provider_errors_route_to_the_matching_system_page() {
+        let cfg = Config::default();
+        assert_eq!(settings_page_for_issue("Whisper model missing", &cfg), 0);
+        assert_eq!(settings_page_for_issue("TTS voice is not installed", &cfg), 2);
+        assert_eq!(settings_page_for_issue("MyMemory timed out", &cfg), 1);
+        assert_eq!(
+            settings_page_for_issue("Voice Kit API key missing", &cfg),
+            if cfg.s("/stt/provider") == "voicekit" { 0 } else { 1 }
+        );
+    }
+    #[test]
     fn watch_targets_match_their_drawn_bounds_on_every_page() {
         let mut menu = Menu::default();
         menu.names = (1..=7).map(|i| format!("Mic {i}")).collect();
