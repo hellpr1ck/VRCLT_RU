@@ -1171,7 +1171,13 @@ mod tests {
         assert_eq!(settings_page_for_issue("MyMemory timed out", &cfg), 1);
         assert_eq!(
             settings_page_for_issue("Voice Kit API key missing", &cfg),
-            if cfg.s("/stt/provider") == "voicekit" { 0 } else { 1 }
+            if cfg.s("/stt/provider") == "voicekit" {
+                0
+            } else if cfg.s("/tts/provider") == "voicekit" {
+                2
+            } else {
+                1
+            }
         );
     }
     #[test]
