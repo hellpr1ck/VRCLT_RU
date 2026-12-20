@@ -27,6 +27,7 @@ pub enum Command {
     MuteMicrophone,
     SystemSetting { path: &'static str, value: &'static str },
     TtsVoice { voice: String, language: String },
+    InstallWhisper(String),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MicStatus {
@@ -101,6 +102,9 @@ impl Menu {
             }
             Command::TtsVoice { voice, language } => {
                 return Some(Action::TtsVoice { voice, language });
+            }
+            Command::InstallWhisper(backend) => {
+                return Some(Action::InstallWhisper(backend));
             }
             Command::Target(inbound, code) => {
                 if crate::provider::supports_target(view.cfg.engine(inbound), &code) {
@@ -209,6 +213,9 @@ mod tests {
             cable: Cable::Missing,
             mic_muted: false,
             tts_voices: Vec::new(),
+            installing: false,
+            install_name: String::new(),
+            install_status: String::new(),
         };
         let mut menu = Menu::default();
         for state in [Cable::Missing, Cable::Inactive, Cable::Unknown] {
