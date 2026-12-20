@@ -203,10 +203,11 @@ mod tests {
     fn session_command_starts_when_stopped_and_stops_when_running() {
         let mut view = View {
             cfg: Default::default(),
+            past_captions: Default::default(),
+            conversation_cleared_at: None,
             outputs: vec![],
             routes: [None, None],
             running: false,
-            cable: crate::setup::Cable::Ready,
             mic_muted: false,
             tts_voices: Vec::new(),
             installing: false,
@@ -229,8 +230,9 @@ mod tests {
     #[test]
     fn microphone_picker_routes_manual_default_and_detected_inputs() {
         let view = View {
-            cable: crate::setup::Cable::Ready,
             cfg: Default::default(),
+            past_captions: Default::default(),
+            conversation_cleared_at: None,
             running: true,
             routes: [None, None],
             outputs: vec![],
