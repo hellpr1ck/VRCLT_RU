@@ -1161,6 +1161,7 @@ mod tests {
             install_name: String::new(),
             install_status: String::new(),
             system_redirect: None,
+            system_error: String::new(),
         }
     }
     #[test]
