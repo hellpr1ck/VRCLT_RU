@@ -653,6 +653,10 @@ mod tests {
 
         cfg.data["outbound"]["text_only"] = true.into();
         assert_eq!(select(&cfg, false), Some((true, false, None)));
+        cfg.data["app"]["mode"] = "vrchat".into();
+        assert_eq!(select(&cfg, false), Some((true, true, None)));
+        cfg.data["app"]["mode"] = "discord".into();
+        assert_eq!(select(&cfg, false), Some((true, false, None)));
         cfg.data["outbound"]["text_only"] = false.into();
 
         cfg.data["outbound"]["voice_output"] = false.into();
@@ -671,6 +675,18 @@ mod tests {
                 .unwrap()
                 .speak
         );
+    }
+    #[test]
+    fn microphone_mute_is_non_destructive_and_only_applies_to_outbound_audio() {
+        let outbound = Lane::new(false, 16000, true, Default::default(), None);
+        outbound.set_microphone_muted(true);
+        assert!(outbound.microphone_muted());
+        outbound.set_microphone_muted(false);
+        assert!(!outbound.microphone_muted());
+
+        let inbound = Lane::new(true, 16000, true, Default::default(), None);
+        inbound.set_microphone_muted(true);
+        assert!(!inbound.microphone_muted());
     }
     #[test]
     fn first_inbound_words_and_translation_wake_the_overlay_before_the_next_tick() {
