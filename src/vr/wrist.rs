@@ -219,7 +219,13 @@ impl Layout {
         } else {
             self.surface(r(380, 365, 304, 26), 8, INK, Some(LINE), None);
         }
-        self.label(r(389, 365, 286, 26), &status, 16, false, if error_page.is_some() { ALERT } else { MUTE });
+        self.label(
+            r(389, 365, 286, 26),
+            &status,
+            16,
+            false,
+            if error_page.is_some() { ALERT } else { MUTE },
+        );
     }
     fn settings(&mut self, l: Lang) {
         for (i, (id, label, screen, color)) in [
@@ -1022,36 +1028,83 @@ pub(super) fn live_status(v: &View, l: Lang) -> (String, Option<usize>) {
     for lane in v.routes.iter().flatten() {
         let issue = lane.issue.lock().clone();
         if !issue.is_empty() {
-            return (format!("{} {}", l.t("Ошибка:", "Error:", "", ""), issue), Some(settings_page_for_issue(&issue, &v.cfg)));
+            return (
+                format!("{} {}", l.t("Ошибка:", "Error:", "", ""), issue),
+                Some(settings_page_for_issue(&issue, &v.cfg)),
+            );
         }
+
         let audio = lane.audio_issue.lock().clone();
         if !audio.is_empty() {
             return (format!("{} {}", l.t("Аудио:", "Audio:", "", ""), audio), Some(0));
         }
+
         let provider = lane.provider_status.lock().clone();
         if !provider.is_empty() {
             return (provider, None);
         }
     }
+
     if v.mic_muted {
-        return (l.t("Микрофон отключён — перевод остаётся включён.", "Microphone muted — translation remains running.", "", "").into(), None);
+        return (
+            l.t(
+                "Микрофон отключён — перевод остаётся включён.",
+                "Microphone muted — translation remains running.",
+                "",
+                "",
+            )
+            .into(),
+            None,
+        );
     }
+
     if v.running {
         for lane in v.routes.iter().flatten() {
             let phase = *lane.phase.lock();
             let text = match phase {
-                crate::runtime::Phase::Opening => l.t("Подключение аудио...", "Opening audio...", "", ""),
-                crate::runtime::Phase::WaitingApp => l.t("Ожидание приложения...", "Waiting for app...", "", ""),
-                crate::runtime::Phase::Connecting => l.t("Распознавание / перевод / озвучка...", "Recognizing / translating / synthesizing...", "", ""),
-                crate::runtime::Phase::Retry => l.t("Повторное подключение...", "Reconnecting...", "", ""),
-                crate::runtime::Phase::Stopped => l.t("Ожидает запуска...", "Waiting to start...", "", ""),
-                crate::runtime::Phase::Listening => l.t("Ожидает речь...", "Listening for speech...", "", ""),
+                crate::runtime::Phase::Opening => {
+                    l.t("Подключение аудио...", "Opening audio...", "", "")
+                }
+                crate::runtime::Phase::WaitingApp => {
+                    l.t("Ожидание приложения...", "Waiting for app...", "", "")
+                }
+                crate::runtime::Phase::Connecting => {
+                    l.t(
+                        "Распознавание / перевод / озвучка...",
+                        "Recognizing / translating / synthesizing...",
+                        "",
+                        "",
+                    )
+                }
+                crate::runtime::Phase::Retry => {
+                    l.t("Повторное подключение...", "Reconnecting...", "", "")
+                }
+                crate::runtime::Phase::Stopped => {
+                    l.t("Ожидает запуска...", "Waiting to start...", "", "")
+                }
+                crate::runtime::Phase::Listening => {
+                    l.t("Ожидает речь...", "Listening for speech...", "", "")
+                }
             };
             return (text.into(), None);
         }
-        return (l.t("Перевод включён, ожидание аудио...", "Translation enabled; waiting for audio...", "", "").into(), None);
+
+        return (
+            l.t(
+                "Перевод включён, ожидание аудио...",
+                "Translation enabled; waiting for audio...",
+                "",
+                "",
+            )
+            .into(),
+            None,
+        );
     }
-    (l.t("Перевод остановлен", "Translation stopped", "", "").into(), None)
+
+    (
+        l.t("Перевод остановлен", "Translation stopped", "", "").into(),
+        None,
+    )
 }
 
 pub(super) fn available(view: &View, inbound: bool) -> Vec<&str> {
@@ -1206,7 +1259,10 @@ mod tests {
         };
         assert_eq!(at(&layout, 120., 140.), Some(Command::Lane(0)));
         assert_eq!(at(&layout, 480., 140.), Some(Command::Lane(1)));
-        assert!(at(&layout, 550., 292.).is_none(), "incoming Russian captions must not open a language picker");
+        assert!(
+            at(&layout, 550., 292.).is_none(),
+            "incoming Russian captions must not open a language picker"
+        );
         assert!(matches!(
             menu.press(at(&layout, 188., 378.).unwrap(), &v, false),
             Some(Action::MicrophoneMute(true))
