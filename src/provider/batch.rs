@@ -362,6 +362,7 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
             if !worker_lane.alive() {
                 break;
             }
+            worker_lane.issue.lock().clear();
             worker_lane.phase(Phase::Connecting);
             match process_utterance(
                 &worker_client,
@@ -386,6 +387,7 @@ pub(super) async fn supervise(cfg: Config, lane: Arc<Lane>, speak: bool) {
                     worker_lane.finish();
                 }
             }
+            worker_lane.provider_status.lock().clear();
             worker_lane.phase(Phase::Listening);
         }
     });
@@ -811,7 +813,7 @@ async fn translate_google(
 
     let response = client
         .get(GOOGLE_TRANSLATE)
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(12))
         .header(
             "User-Agent",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
