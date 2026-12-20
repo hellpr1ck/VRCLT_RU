@@ -114,8 +114,9 @@ fn wrist_fades_from_zero_to_full_and_reverses_without_a_jump() {
 
 fn view() -> View {
     View {
-        cable: crate::setup::Cable::Ready,
         cfg: Config::default(),
+        past_captions: Default::default(),
+        conversation_cleared_at: None,
         running: true,
         routes: [None, None],
         outputs: vec![],
@@ -454,10 +455,11 @@ fn every_panel_label_draws_its_han_characters_with_one_font() {
         let painter = panel_ui::Renderer::pinned(Scripts::of(&cfg, lang));
         let view = View {
             cfg,
+            past_captions: Default::default(),
+            conversation_cleared_at: None,
             running: true,
             routes: [None, None],
             outputs: vec![],
-            cable: crate::setup::Cable::Ready,
             mic_muted: false,
             tts_voices: Vec::new(),
             installing: false,
@@ -539,10 +541,11 @@ fn export_headset_previews() -> Result<()> {
         let text = TextRenderer::pinned(scripts, true);
         let view = View {
             cfg,
+            past_captions: Default::default(),
+            conversation_cleared_at: None,
             running: true,
             routes: [None, None],
             outputs: vec![],
-            cable: crate::setup::Cable::Ready,
             mic_muted: false,
             tts_voices: Vec::new(),
             installing: false,
