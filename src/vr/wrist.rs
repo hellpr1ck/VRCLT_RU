@@ -771,7 +771,7 @@ pub(super) fn settings_page_for_issue(issue: &str) -> usize {
     }
 }
 
-fn live_status(v: &View, l: Lang) -> (String, Option<usize>) {
+pub(super) fn live_status(v: &View, l: Lang) -> (String, Option<usize>) {
     for lane in v.routes.iter().flatten() {
         let issue = lane.issue.lock().clone();
         if !issue.is_empty() {
