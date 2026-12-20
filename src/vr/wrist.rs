@@ -773,7 +773,7 @@ impl Layout {
                 MUTE,
             );
         } else {
-            self.transcript(r(40, 309, 640, 76), dialogue, 13);
+            self.transcript(r(40, 309, 640, 76), dialogue, 15);
         }
     }
     fn placement(&mut self, m: &Menu, v: &View, l: Lang) {
@@ -1026,9 +1026,6 @@ impl Layout {
             Screen::Voices { page } => self.voices(v, l, page),
         }
     }
-    pub fn build(m: &Menu, v: &View, l: Lang) -> Self {
-        Self::build_with_dialogue(m, v, l, &[])
-    }
     pub fn build_with_dialogue(
         m: &Menu,
         v: &View,
@@ -1244,7 +1241,7 @@ mod tests {
                 },
             ] {
                 menu.screen = screen;
-                let layout = Layout::build(&menu, &view(), lang);
+                let layout = Layout::build_with_dialogue(&menu, &view(), lang, &[]);
                 for part in &layout.parts {
                     if let Part::Surface {
                         rect: b,
@@ -1275,11 +1272,11 @@ mod tests {
             menu.press(Command::Open(Screen::Voice { page: 0 }), &v, dashboard);
             let target = |m: &Menu, x: f32, y: f32| {
                 if dashboard {
-                    super::super::dashboard::layout(m, &v, Lang::Ru)
+                    super::super::dashboard::layout_with_dialogue(m, &v, Lang::Ru, &[])
                         .target_pixel(x + 232., y + 29.)
                         .map(|(_, cmd)| cmd.clone())
                 } else {
-                    Layout::build(m, &v, Lang::Ru)
+                    Layout::build_with_dialogue(m, &v, Lang::Ru, &[])
                         .target_pixel(x, y)
                         .map(|(_, cmd)| cmd.clone())
                 }
@@ -1306,7 +1303,7 @@ mod tests {
     fn console_has_mute_russian_captions_and_system_settings_dispatch() {
         let mut menu = Menu::default();
         let v = view();
-        let layout = Layout::build(&menu, &v, Lang::Ru);
+        let layout = Layout::build_with_dialogue(&menu, &v, Lang::Ru, &[]);
         let at = |layout: &Layout, x: f32, y: f32| {
             layout.hit(x / WIDTH as f32, 1. - y / HEIGHT as f32).cloned()
         };

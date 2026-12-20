@@ -154,7 +154,7 @@ fn hands() -> Hands {
 
 #[test]
 fn wrist_gaze_controls_beam_and_trigger_requires_release_on_same_button() {
-    let rows = wrist::Layout::build(&Menu::default(), &view(), Lang::Ru);
+    let rows = wrist::Layout::build_with_dialogue(&Menu::default(), &view(), Lang::Ru, &[]);
     let mut hands = hands();
     let mut f = frame();
     f.pointer = Pose::IDENTITY.at([-0.035, 0.006, 0.]);
@@ -303,7 +303,7 @@ fn dashboard_controls_hit_the_drawn_target_and_dispatch_on_release() {
             1. - y / dashboard::HEIGHT as f32,
         )
     };
-    let live = dashboard::layout(&menu, &v, Lang::Ru);
+    let live = dashboard::layout_with_dialogue(&menu, &v, Lang::Ru, &[]);
     let (x, right, y) = (550., 880., dashboard::HEIGHT as f32 - 154.);
     pointer.down(&live, x, y);
     assert!(pointer.focus(&live).1.is_some());
@@ -331,13 +331,13 @@ fn dashboard_controls_hit_the_drawn_target_and_dispatch_on_release() {
         menu.dashboard = screen;
         let (x, y) = pos(750., 446.);
         v.cfg.data[direction]["speech_filter"] = false.into();
-        let off = dashboard::layout(&menu, &v, Lang::Ru);
+        let off = dashboard::layout_with_dialogue(&menu, &v, Lang::Ru, &[]);
         assert_eq!(off.hit(x, y), Some(&Command::SpeechFilter(inbound)));
         v.cfg.data[direction]["speech_filter"] = true.into();
-        let on = dashboard::layout(&menu, &v, Lang::Ru);
+        let on = dashboard::layout_with_dialogue(&menu, &v, Lang::Ru, &[]);
         assert_eq!(on.hit(x, y), Some(&Command::SpeechFilter(inbound)));
     }
-    let panel = dashboard::layout(&menu, &v, Lang::Ru);
+    let panel = dashboard::layout_with_dialogue(&menu, &v, Lang::Ru, &[]);
     for (x, y, cmd) in [
         (300., 298., Command::Original),
         (301., 211., Command::Font(-1)),
@@ -401,13 +401,13 @@ fn captions_settings_show_conversation_history_in_dashboard_and_wrist_ui() {
 
     let wrist = wrist::Layout::build_with_dialogue(&menu, &v, Lang::Ru, &rows);
     assert!(wrist.parts.iter().any(|part| {
-        matches!(part, Part::Transcript(rect, visible, 13)
+        matches!(part, Part::Transcript(rect, visible, 15)
             if rect.x == 40 && rect.y == 309 && rect.w == 640 && visible == &rows)
     }));
 
     let dashboard = dashboard::layout_with_dialogue(&menu, &v, Lang::Ru, &rows);
     assert!(dashboard.parts.iter().any(|part| {
-        matches!(part, Part::Transcript(rect, visible, 13)
+        matches!(part, Part::Transcript(rect, visible, 15)
             if rect.x == 272 && rect.y == 338 && rect.w == 640 && visible == &rows)
     }));
 }
@@ -415,7 +415,7 @@ fn captions_settings_show_conversation_history_in_dashboard_and_wrist_ui() {
 #[test]
 fn dashboard_pointer_uses_native_pixels_without_a_vertical_offset() {
     let v = view();
-    let layout = dashboard::layout(&Menu::default(), &v, Lang::Ru);
+    let layout = dashboard::layout_with_dialogue(&Menu::default(), &v, Lang::Ru, &[]);
     let mut pointer = dashboard::Pointer::default();
     let x = 384.;
     for (top_y, expected) in [(182., Some(Command::Lane(0))), (190., None)] {
@@ -453,7 +453,7 @@ fn dashboard_targets_fit_each_page_and_language() {
             },
         ] {
             menu.dashboard = screen;
-            let layout = dashboard::layout(&menu, &v, lang);
+            let layout = dashboard::layout_with_dialogue(&menu, &v, lang, &[]);
             for part in &layout.parts {
                 if let Part::Surface {
                     rect: b,
@@ -516,8 +516,8 @@ fn every_panel_label_draws_its_han_characters_with_one_font() {
         };
         let mut labels = 0;
         for layout in [
-            wrist::Layout::build(&menu, &view, lang),
-            dashboard::layout(&menu, &view, lang),
+            wrist::Layout::build_with_dialogue(&menu, &view, lang, &[]),
+            dashboard::layout_with_dialogue(&menu, &view, lang, &[]),
         ] {
             for part in &layout.parts {
                 if let panel_ui::Part::Label(_, text, _, bold, ..) = part {
@@ -600,8 +600,8 @@ fn export_headset_previews() -> Result<()> {
             system_redirect: None,
             system_error: String::new(),
         };
-        let watch = wrist::Layout::build(&menu, &view, lang);
-        let dash = dashboard::layout(&menu, &view, lang);
+        let watch = wrist::Layout::build_with_dialogue(&menu, &view, lang, &[]);
+        let dash = dashboard::layout_with_dialogue(&menu, &view, lang, &[]);
         for (panel, layout, width, height) in [
             ("wrist", &watch, wrist::WIDTH, wrist::HEIGHT),
             (
