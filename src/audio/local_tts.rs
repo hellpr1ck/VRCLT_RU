@@ -819,8 +819,8 @@ pub fn installed_voices_for_language(
                         return None;
                     }
                     let language = id.split('-').next()?.replace('_', "-");
-                    let base = language
-                        .to_ascii_lowercase()
+                    let language_lower = language.to_ascii_lowercase();
+                    let base = language_lower
                         .split(['-', '_'])
                         .next()
                         .unwrap_or("");
@@ -828,10 +828,11 @@ pub fn installed_voices_for_language(
                         return None;
                     }
                     let voice_name = id.split('-').nth(1).unwrap_or(&id);
+                    let name = localized_voice_name(voice_name, lang);
                     Some(InstalledVoice {
                         id,
                         language,
-                        name: localized_voice_name(voice_name, lang),
+                        name,
                     })
                 })
                 .collect::<Vec<_>>();
