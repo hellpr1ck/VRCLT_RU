@@ -43,6 +43,9 @@ pub struct View {
     pub running: bool,
     pub mic_muted: bool,
     pub tts_voices: Vec<crate::audio::local_tts::InstalledVoice>,
+    pub installing: bool,
+    pub install_name: String,
+    pub install_status: String,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum DisplayChange {
