@@ -1283,7 +1283,7 @@ mod tests {
         ));
         assert!(matches!(
             menu.press(at(&layout, 604., 47.).unwrap(), &v, false),
-            Some(Action::StartSession)
+            Some(Action::StopSession)
         ));
         menu.press(Command::Open(Screen::Settings), &v, false);
         menu.press(Command::Open(Screen::System { page: 0 }), &v, false);
