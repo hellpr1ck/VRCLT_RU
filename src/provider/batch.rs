@@ -475,7 +475,11 @@ async fn process_utterance(
     set_lane_status(
         lane,
         if stt_provider == "whisper" {
-            if cfg.s("/ui/lang") == "en" { "Recognizing with local Whisper..." } else { "Распознавание Whisper..." }
+            if cfg.s("/ui/lang") == "en" {
+                "Recognizing with local Whisper..."
+            } else {
+                "Распознавание Whisper..."
+            }
         } else if cfg.s("/ui/lang") == "en" {
             "Sending audio to Voice Kit..."
         } else {
@@ -590,7 +594,11 @@ async fn process_utterance(
 
     set_lane_status(
         lane,
-        if cfg.s("/ui/lang") == "en" { "Translating the recognized phrase..." } else { "Перевод распознанной фразы..." },
+        if cfg.s("/ui/lang") == "en" {
+            "Translating the recognized phrase..."
+        } else {
+            "Перевод распознанной фразы..."
+        },
     );
     let translated = tokio::time::timeout(
         Duration::from_secs(45),
@@ -622,9 +630,27 @@ async fn process_utterance(
         set_lane_status(
             lane,
             match cfg.s("/tts/provider") {
-                "kokoro" => if cfg.s("/ui/lang") == "en" { "Synthesizing with Kokoro..." } else { "Озвучивание через Kokoro..." },
-                "piper" => if cfg.s("/ui/lang") == "en" { "Synthesizing with Piper..." } else { "Озвучивание через Piper..." },
-                _ => if cfg.s("/ui/lang") == "en" { "Requesting Voice Kit speech..." } else { "Запрос озвучки Voice Kit..." },
+                "kokoro" => {
+                    if cfg.s("/ui/lang") == "en" {
+                        "Synthesizing with Kokoro..."
+                    } else {
+                        "Озвучивание через Kokoro..."
+                    }
+                }
+                "piper" => {
+                    if cfg.s("/ui/lang") == "en" {
+                        "Synthesizing with Piper..."
+                    } else {
+                        "Озвучивание через Piper..."
+                    }
+                }
+                _ => {
+                    if cfg.s("/ui/lang") == "en" {
+                        "Requesting Voice Kit speech..."
+                    } else {
+                        "Запрос озвучки Voice Kit..."
+                    }
+                }
             },
         );
         let audio = match cfg.s("/tts/provider") {
