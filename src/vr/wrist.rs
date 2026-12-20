@@ -1320,7 +1320,7 @@ mod tests {
             "incoming Russian captions must not open a language picker"
         );
         assert!(matches!(
-            menu.press(at(&layout, 324., 375.).unwrap(), &v, false),
+            menu.press(at(&layout, 50., 434.).unwrap(), &v, false),
             Some(Action::MicrophoneMute(true))
         ));
         assert!(matches!(
