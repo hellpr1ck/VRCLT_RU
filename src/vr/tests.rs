@@ -455,6 +455,9 @@ fn every_panel_label_draws_its_han_characters_with_one_font() {
             cable: crate::setup::Cable::Ready,
             mic_muted: false,
             tts_voices: Vec::new(),
+            installing: false,
+            install_name: String::new(),
+            install_status: String::new(),
         };
         let mut labels = 0;
         for layout in [
@@ -535,6 +538,9 @@ fn export_headset_previews() -> Result<()> {
             cable: crate::setup::Cable::Ready,
             mic_muted: false,
             tts_voices: Vec::new(),
+            installing: false,
+            install_name: String::new(),
+            install_status: String::new(),
         };
         let watch = wrist::Layout::build(&menu, &view, lang);
         let dash = dashboard::layout(&menu, &view, lang);
