@@ -605,7 +605,7 @@ impl Studio {
                 Some(total) if total > 0 => format!(
                     "{} · {}%",
                     progress.stage,
-                    progress.downloaded.saturating_mul(100).saturating_div(total).min(100)
+                    (progress.downloaded.saturating_mul(100) / total).min(100)
                 ),
                 _ => progress.stage.clone(),
             }
